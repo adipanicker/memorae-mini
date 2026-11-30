@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { colors } from "../../constants/theme";
+import { setup as setupNotifications } from "../../lib/notifications";
 import { supabase } from "../../lib/supabase";
 
 export default function RootLayout() {
@@ -27,6 +28,10 @@ export default function RootLayout() {
 
   const segments = useSegments();
   const router = useRouter();
+
+  useEffect(() => {
+    void setupNotifications();
+  }, []);
 
   useEffect(() => {
     let mounted = true;

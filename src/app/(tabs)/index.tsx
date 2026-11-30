@@ -1,6 +1,6 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
   runOnJS,
@@ -9,8 +9,15 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { MemoryComposerModal } from "../../../components/MemoryComposerModal";
+import {
+  MemoryComposerModal,
+  type SavedMemoryPayload,
+} from "../../../components/MemoryComposerModal";
 import { Orb } from "../../../components/Orb";
+import {
+  ReminderSheet,
+  type ReminderTarget,
+} from "../../../components/ReminderSheet";
 import { Toast } from "../../../components/Toast";
 import { colors, fonts, radii } from "../../../constants/theme";
 import { useProfileStats } from "../../../hooks/useProfileStats";
@@ -30,6 +37,8 @@ interface ToastItem {
   id: number;
   message: string;
   accentColor?: string;
+  actionLabel?: string;
+  onActionPress?: () => void;
 }
 
 export default function HomeScreen() {
@@ -40,6 +49,9 @@ export default function HomeScreen() {
   const [typesLoading, setTypesLoading] = useState(true);
 
   const [composerVisible, setComposerVisible] = useState(false);
+  const [reminderTarget, setReminderTarget] = useState<ReminderTarget | null>(
+    null,
+  );
   const [listening, setListening] = useState(false);
   const [toastQueue, setToastQueue] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
@@ -118,24 +130,46 @@ export default function HomeScreen() {
     width: xpFillWidth.value,
   }));
 
-  const enqueueToast = useCallback((message: string, accentColor?: string) => {
-    toastIdRef.current += 1;
-    const id = toastIdRef.current;
-    setToastQueue((prev) => [...prev, { id, message, accentColor }]);
-  }, []);
+  const enqueueToast = useCallback(
+    (
+      message: string,
+      accentColor?: string,
+      action?: { actionLabel: string; onActionPress: () => void },
+    ) => {
+      toastIdRef.current += 1;
+      const id = toastIdRef.current;
+      setToastQueue((prev) => [
+        ...prev,
+        {
+          id,
+          message,
+          accentColor,
+          actionLabel: action?.actionLabel,
+          onActionPress: action?.onActionPress,
+        },
+      ]);
+    },
+    [],
+  );
 
   const dismissToast = useCallback(() => {
     setToastQueue((prev) => prev.slice(1));
   }, []);
 
-  const handleSaved = useCallback(async () => {
-    const prevLevel = stats?.level ?? null;
-    const updated = await refresh();
-    enqueueToast("+5 XP", colors.primaryGlow);
-    if (updated && prevLevel !== null && updated.level > prevLevel) {
-      enqueueToast(`Level up: ${updated.level_name}`, colors.lime);
-    }
-  }, [stats?.level, refresh, enqueueToast]);
+  const handleSaved = useCallback(
+    async (saved: SavedMemoryPayload) => {
+      const prevLevel = stats?.level ?? null;
+      if (saved.kind === "remember") {
+        setReminderTarget({ memoryId: saved.id, content: saved.content });
+      }
+      const updated = await refresh();
+      enqueueToast("+5 XP", colors.primaryGlow);
+      if (updated && prevLevel !== null && updated.level > prevLevel) {
+        enqueueToast(`Level up: ${updated.level_name}`, colors.lime);
+      }
+    },
+    [stats?.level, refresh, enqueueToast],
+  );
 
   const currentToast = toastQueue[0] ?? null;
 
@@ -219,10 +253,31 @@ export default function HomeScreen() {
         onSaved={handleSaved}
       />
 
+      <ReminderSheet
+        target={reminderTarget}
+        onClose={() => setReminderTarget(null)}
+        onReminderSaved={(permissionGranted) => {
+          if (!permissionGranted) {
+            enqueueToast(
+              "Notifications are off - enable them in settings",
+              colors.pink,
+              {
+                actionLabel: "Settings",
+                onActionPress: () => {
+                  void Linking.openSettings();
+                },
+              },
+            );
+          }
+        }}
+      />
+
       <Toast
         message={currentToast?.message ?? null}
         toastKey={currentToast?.id}
         accentColor={currentToast?.accentColor}
+        actionLabel={currentToast?.actionLabel}
+        onActionPress={currentToast?.onActionPress}
         onDismiss={dismissToast}
       />
     </View>

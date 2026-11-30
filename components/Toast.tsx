@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
   runOnJS,
@@ -16,18 +16,24 @@ export interface ToastProps {
   onDismiss: () => void;
   duration?: number;
   accentColor?: string;
+  actionLabel?: string;
+  onActionPress?: () => void;
 }
 
 export function Toast({
   message,
   toastKey,
   onDismiss,
-  duration = 2000,
+  duration,
   accentColor = colors.primaryGlow,
+  actionLabel,
+  onActionPress,
 }: ToastProps) {
   const insets = useSafeAreaInsets();
   const opacity = useSharedValue(0);
   const translateY = useSharedValue(14);
+  const hasAction = Boolean(actionLabel && onActionPress);
+  const effectiveDuration = duration ?? (hasAction ? 4000 : 2000);
 
   useEffect(() => {
     if (!message) {
@@ -55,10 +61,10 @@ export function Toast({
           runOnJS(onDismiss)();
         }
       });
-    }, duration);
+    }, effectiveDuration);
 
     return () => clearTimeout(timer);
-  }, [message, toastKey, duration, onDismiss, opacity, translateY]);
+  }, [message, toastKey, effectiveDuration, onDismiss, opacity, translateY]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
@@ -69,7 +75,7 @@ export function Toast({
 
   return (
     <View
-      pointerEvents="none"
+      pointerEvents={hasAction ? "box-none" : "none"}
       style={[
         styles.container,
         { bottom: Math.max(insets.bottom, 12) + 88 },
@@ -77,9 +83,21 @@ export function Toast({
     >
       <Animated.View style={[styles.pill, animatedStyle]}>
         <View style={[styles.dot, { backgroundColor: accentColor }]} />
-        <Text style={styles.text} numberOfLines={1}>
+        <Text style={styles.text} numberOfLines={2}>
           {message}
         </Text>
+        {actionLabel && onActionPress ? (
+          <Pressable
+            onPress={() => {
+              onActionPress();
+              onDismiss();
+            }}
+            hitSlop={8}
+            style={styles.actionButton}
+          >
+            <Text style={styles.actionText}>{actionLabel}</Text>
+          </Pressable>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -108,6 +126,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 16,
     elevation: 8,
+    maxWidth: "100%",
   },
   dot: {
     width: 7,
@@ -118,5 +137,15 @@ const styles = StyleSheet.create({
     fontFamily: fonts.medium,
     fontSize: 13,
     color: colors.text,
+    flexShrink: 1,
+  },
+  actionButton: {
+    paddingLeft: 6,
+    paddingVertical: 2,
+  },
+  actionText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    color: colors.primaryGlow,
   },
 });

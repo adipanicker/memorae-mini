@@ -5,6 +5,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
+  Dimensions,
   Keyboard,
   Modal,
   Platform,
@@ -14,7 +15,6 @@ import {
   Switch,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from "react-native";
 import Animated, {
@@ -25,14 +25,24 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, radii } from "../constants/theme";
-import { createMemory, type MemoryType } from "../lib/api/memories";
+import {
+  createMemory,
+  type MemoryKind,
+  type MemoryType,
+} from "../lib/api/memories";
+
+export interface SavedMemoryPayload {
+  id: number;
+  kind: MemoryKind;
+  content: string;
+}
 
 interface MemoryComposerModalProps {
   visible: boolean;
   memoryTypes: MemoryType[];
   typesLoading: boolean;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (saved: SavedMemoryPayload) => Promise<void>;
 }
 
 function resolveDefaultType(types: MemoryType[]): string {
@@ -86,7 +96,7 @@ function ComposerContent({
   onSaved,
 }: Omit<MemoryComposerModalProps, "visible">) {
   const insets = useSafeAreaInsets();
-  const { height: screenHeight } = useWindowDimensions();
+  const fullScreenHeight = Dimensions.get("screen").height;
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const chipsScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const chipLayouts = useRef<Record<string, { x: number; width: number }>>({});
@@ -115,7 +125,13 @@ function ComposerContent({
       Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
 
     const showSub = Keyboard.addListener(showEvent, (event) => {
-      setKeyboardHeight(event.endCoordinates.height);
+      const screenH = Dimensions.get("screen").height;
+      const screenY = event.endCoordinates.screenY;
+      const lift =
+        typeof screenY === "number" && screenY > 0
+          ? Math.max(0, screenH - screenY)
+          : event.endCoordinates.height;
+      setKeyboardHeight(lift);
     });
 
     const hideSub = Keyboard.addListener(hideEvent, () => {
@@ -175,7 +191,7 @@ function ComposerContent({
     setError(null);
 
     try {
-      await createMemory({
+      const created = await createMemory({
         content: trimmed,
         typeCode: selectedType,
         kind: remember ? "remember" : "note",
@@ -184,7 +200,11 @@ function ComposerContent({
       Keyboard.dismiss();
       setKeyboardHeight(0);
       onClose();
-      await onSaved();
+      await onSaved({
+        id: created.id,
+        kind: created.kind,
+        content: trimmed,
+      });
     } catch (err) {
       setError(
         err instanceof Error
@@ -198,8 +218,8 @@ function ComposerContent({
   };
 
   const maxSheetHeight = Math.max(
-    240,
-    screenHeight - keyboardHeight - insets.top - 16,
+    220,
+    fullScreenHeight - keyboardHeight - insets.top - 12,
   );
 
   return (
@@ -213,8 +233,7 @@ function ComposerContent({
           styles.sheet,
           {
             maxHeight: maxSheetHeight,
-            paddingBottom:
-              keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 16) + 8,
+            paddingBottom: keyboardHeight > 0 ? 16 : insets.bottom + 16,
           },
           sheetAnimatedStyle,
         ]}
@@ -410,15 +429,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.card,
     paddingHorizontal: 16,
     paddingVertical: 14,
-    minHeight: 110,
-    maxHeight: 170,
+    minHeight: 96,
+    maxHeight: 160,
   },
   input: {
     fontFamily: fonts.regular,
     fontSize: 16,
     lineHeight: 22,
     color: colors.text,
-    minHeight: 82,
+    minHeight: 68,
     padding: 0,
   },
   typesSection: {
