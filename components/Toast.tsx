@@ -12,6 +12,7 @@ import { colors, fonts, radii } from "../constants/theme";
 
 export interface ToastProps {
   message: string | null;
+  toastKey?: number | string;
   onDismiss: () => void;
   duration?: number;
   accentColor?: string;
@@ -19,20 +20,24 @@ export interface ToastProps {
 
 export function Toast({
   message,
+  toastKey,
   onDismiss,
   duration = 2000,
   accentColor = colors.primaryGlow,
 }: ToastProps) {
   const insets = useSafeAreaInsets();
   const opacity = useSharedValue(0);
-  const translateY = useSharedValue(-14);
+  const translateY = useSharedValue(14);
 
   useEffect(() => {
     if (!message) {
       opacity.value = 0;
-      translateY.value = -14;
+      translateY.value = 14;
       return;
     }
+
+    opacity.value = 0;
+    translateY.value = 14;
 
     opacity.value = withTiming(1, {
       duration: 220,
@@ -45,7 +50,7 @@ export function Toast({
 
     const timer = setTimeout(() => {
       opacity.value = withTiming(0, { duration: 200 });
-      translateY.value = withTiming(-14, { duration: 200 }, (finished) => {
+      translateY.value = withTiming(14, { duration: 200 }, (finished) => {
         if (finished) {
           runOnJS(onDismiss)();
         }
@@ -53,7 +58,7 @@ export function Toast({
     }, duration);
 
     return () => clearTimeout(timer);
-  }, [message, duration, onDismiss, opacity, translateY]);
+  }, [message, toastKey, duration, onDismiss, opacity, translateY]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
@@ -65,7 +70,10 @@ export function Toast({
   return (
     <View
       pointerEvents="none"
-      style={[styles.container, { top: insets.top + 14 }]}
+      style={[
+        styles.container,
+        { bottom: Math.max(insets.bottom, 12) + 88 },
+      ]}
     >
       <Animated.View style={[styles.pill, animatedStyle]}>
         <View style={[styles.dot, { backgroundColor: accentColor }]} />
@@ -112,4 +120,3 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
 });
-

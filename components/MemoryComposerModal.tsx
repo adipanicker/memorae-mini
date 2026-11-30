@@ -2,10 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -14,8 +14,15 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, radii } from "../constants/theme";
 import { createMemory, type MemoryType } from "../lib/api/memories";
@@ -33,6 +40,14 @@ function resolveDefaultType(types: MemoryType[]): string {
   return general ? general.code : (types[0]?.code ?? "general");
 }
 
+function sortMemoryTypes(types: MemoryType[]): MemoryType[] {
+  return [...types].sort((a, b) => {
+    if (a.code === "general" && b.code !== "general") return -1;
+    if (b.code === "general" && a.code !== "general") return 1;
+    return a.label.localeCompare(b.label);
+  });
+}
+
 export function MemoryComposerModal({
   visible,
   memoryTypes,
@@ -46,7 +61,11 @@ export function MemoryComposerModal({
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={onClose}
+      navigationBarTranslucent
+      onRequestClose={() => {
+        Keyboard.dismiss();
+        onClose();
+      }}
     >
       {visible ? (
         <ComposerContent
@@ -67,16 +86,54 @@ function ComposerContent({
   onSaved,
 }: Omit<MemoryComposerModalProps, "visible">) {
   const insets = useSafeAreaInsets();
+  const { height: screenHeight } = useWindowDimensions();
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const chipsScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const chipLayouts = useRef<Record<string, { x: number; width: number }>>({});
   const savingRef = useRef(false);
+
+  const orderedTypes = useMemo(
+    () => sortMemoryTypes(memoryTypes),
+    [memoryTypes],
+  );
 
   const [text, setText] = useState("");
   const [selectedType, setSelectedType] = useState(() =>
-    resolveDefaultType(memoryTypes),
+    resolveDefaultType(orderedTypes),
   );
   const [remember, setRemember] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  const keyboardLift = useSharedValue(0);
+
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    keyboardLift.value = withTiming(keyboardHeight, {
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [keyboardHeight, keyboardLift]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -84,6 +141,28 @@ function ComposerContent({
     }, 120);
     return () => clearTimeout(timer);
   }, []);
+
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -keyboardLift.value }],
+  }));
+
+  const handleClose = () => {
+    if (saving) return;
+    Keyboard.dismiss();
+    setKeyboardHeight(0);
+    onClose();
+  };
+
+  const handleSelectChip = (code: string) => {
+    setSelectedType(code);
+    const layout = chipLayouts.current[code];
+    if (layout) {
+      chipsScrollRef.current?.scrollTo({
+        x: Math.max(0, layout.x - 12),
+        animated: true,
+      });
+    }
+  };
 
   const trimmed = text.trim();
   const canSave = trimmed.length > 0 && !saving && Boolean(selectedType);
@@ -102,6 +181,8 @@ function ComposerContent({
         kind: remember ? "remember" : "note",
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Keyboard.dismiss();
+      setKeyboardHeight(0);
       onClose();
       await onSaved();
     } catch (err) {
@@ -116,149 +197,160 @@ function ComposerContent({
     }
   };
 
+  const maxSheetHeight = Math.max(
+    240,
+    screenHeight - keyboardHeight - insets.top - 16,
+  );
+
   return (
     <View style={styles.modalRoot}>
-        <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill}>
-          <Pressable
-            style={styles.backdrop}
-            onPress={() => {
-              if (!saving) onClose();
-            }}
-          />
-        </BlurView>
+      <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill}>
+        <Pressable style={styles.backdrop} onPress={handleClose} />
+      </BlurView>
 
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.keyboardView}
-          pointerEvents="box-none"
+      <Animated.View
+        style={[
+          styles.sheet,
+          {
+            maxHeight: maxSheetHeight,
+            paddingBottom:
+              keyboardHeight > 0 ? 16 : Math.max(insets.bottom, 16) + 8,
+          },
+          sheetAnimatedStyle,
+        ]}
+      >
+        <View style={styles.handle} />
+
+        <ScrollView
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.scrollContent}
         >
-          <View
-            style={[
-              styles.sheet,
-              { paddingBottom: Math.max(insets.bottom, 16) + 8 },
-            ]}
-          >
-            <View style={styles.handle} />
-
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>New memory</Text>
-              <Pressable
-                onPress={() => {
-                  if (!saving) onClose();
-                }}
-                hitSlop={10}
-                accessibilityLabel="Close composer"
-                style={styles.closeButton}
-              >
-                <Ionicons name="close" size={18} color={colors.textDim} />
-              </Pressable>
-            </View>
-
-            <View style={styles.inputCard}>
-              <TextInput
-                ref={inputRef}
-                style={styles.input}
-                value={text}
-                onChangeText={setText}
-                placeholder="e.g. Darshana's birthday is on 2nd June"
-                placeholderTextColor={colors.textDim}
-                multiline
-                autoFocus
-                textAlignVertical="top"
-                editable={!saving}
-              />
-            </View>
-
-            <View style={styles.typesSection}>
-              {typesLoading && memoryTypes.length === 0 ? (
-                <ActivityIndicator
-                  size="small"
-                  color={colors.primaryGlow}
-                  style={styles.typesLoader}
-                />
-              ) : (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                  contentContainerStyle={styles.chipsRow}
-                >
-                  {memoryTypes.map((type) => {
-                    const active = selectedType === type.code;
-                    return (
-                      <Pressable
-                        key={type.code}
-                        onPress={() => setSelectedType(type.code)}
-                        disabled={saving}
-                        style={[styles.chip, active && styles.chipActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.chipText,
-                            active && styles.chipTextActive,
-                          ]}
-                        >
-                          {type.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              )}
-            </View>
-
-            <View style={styles.rememberRow}>
-              <View style={styles.rememberLabelWrap}>
-                <Ionicons
-                  name="sparkles-outline"
-                  size={16}
-                  color={remember ? colors.lime : colors.textDim}
-                />
-                <Text style={styles.rememberLabel}>Remember</Text>
-              </View>
-              <Switch
-                value={remember}
-                onValueChange={setRemember}
-                disabled={saving}
-                trackColor={{
-                  false: "rgba(255,255,255,0.12)",
-                  true: "rgba(139, 92, 246, 0.55)",
-                }}
-                thumbColor={remember ? colors.primaryGlow : colors.textDim}
-              />
-            </View>
-
-            {error ? (
-              <Text style={styles.errorText} accessibilityRole="alert">
-                {error}
-              </Text>
-            ) : null}
-
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>New memory</Text>
             <Pressable
-              onPress={handleSave}
-              disabled={!canSave}
-              style={({ pressed }) => [
-                styles.savePressable,
-                !canSave && styles.saveDisabled,
-                pressed && canSave && styles.savePressed,
-              ]}
+              onPress={handleClose}
+              hitSlop={10}
+              accessibilityLabel="Close composer"
+              style={styles.closeButton}
             >
-              <LinearGradient
-                colors={[colors.primary, colors.pink]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.saveGradient}
-              >
-                {saving ? (
-                  <ActivityIndicator color={colors.text} />
-                ) : (
-                  <Text style={styles.saveText}>Save</Text>
-                )}
-              </LinearGradient>
+              <Ionicons name="close" size={18} color={colors.textDim} />
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
-      </View>
+
+          <View style={styles.inputCard}>
+            <TextInput
+              ref={inputRef}
+              style={styles.input}
+              value={text}
+              onChangeText={setText}
+              placeholder="e.g. Darshana's birthday is on 2nd June"
+              placeholderTextColor={colors.textDim}
+              multiline
+              autoFocus
+              textAlignVertical="top"
+              editable={!saving}
+            />
+          </View>
+
+          <View style={styles.typesSection}>
+            {typesLoading && orderedTypes.length === 0 ? (
+              <ActivityIndicator
+                size="small"
+                color={colors.primaryGlow}
+                style={styles.typesLoader}
+              />
+            ) : (
+              <ScrollView
+                ref={chipsScrollRef}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.chipsRow}
+              >
+                {orderedTypes.map((type) => {
+                  const active = selectedType === type.code;
+                  return (
+                    <Pressable
+                      key={type.code}
+                      onLayout={(e) => {
+                        chipLayouts.current[type.code] = {
+                          x: e.nativeEvent.layout.x,
+                          width: e.nativeEvent.layout.width,
+                        };
+                      }}
+                      onPress={() => handleSelectChip(type.code)}
+                      disabled={saving}
+                      style={[styles.chip, active && styles.chipActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}
+                      >
+                        {type.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+
+          <View style={styles.rememberRow}>
+            <View style={styles.rememberLabelWrap}>
+              <Ionicons
+                name="sparkles-outline"
+                size={16}
+                color={remember ? colors.lime : colors.textDim}
+              />
+              <Text style={styles.rememberLabel}>Remember</Text>
+            </View>
+            <Switch
+              value={remember}
+              onValueChange={setRemember}
+              disabled={saving}
+              trackColor={{
+                false: "rgba(255,255,255,0.12)",
+                true: "rgba(139, 92, 246, 0.55)",
+              }}
+              thumbColor={remember ? colors.primaryGlow : colors.textDim}
+            />
+          </View>
+
+          {error ? (
+            <Text style={styles.errorText} accessibilityRole="alert">
+              {error}
+            </Text>
+          ) : null}
+
+          <Pressable
+            onPress={handleSave}
+            disabled={!canSave}
+            style={({ pressed }) => [
+              styles.savePressable,
+              !canSave && styles.saveDisabled,
+              pressed && canSave && styles.savePressed,
+            ]}
+          >
+            <LinearGradient
+              colors={[colors.primary, colors.pink]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.saveGradient}
+            >
+              {saving ? (
+                <ActivityIndicator color={colors.text} />
+              ) : (
+                <Text style={styles.saveText}>Save</Text>
+              )}
+            </LinearGradient>
+          </Pressable>
+        </ScrollView>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -271,11 +363,8 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "rgba(7, 6, 13, 0.55)",
   },
-  keyboardView: {
-    justifyContent: "flex-end",
-  },
   sheet: {
-    backgroundColor: "rgba(18, 16, 34, 0.95)",
+    backgroundColor: "rgba(18, 16, 34, 0.96)",
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
     borderTopWidth: 1,
@@ -284,7 +373,6 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.12)",
     paddingHorizontal: 20,
     paddingTop: 10,
-    gap: 14,
   },
   handle: {
     alignSelf: "center",
@@ -292,7 +380,10 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: radii.pill,
     backgroundColor: "rgba(255, 255, 255, 0.18)",
-    marginBottom: 4,
+    marginBottom: 10,
+  },
+  scrollContent: {
+    gap: 14,
   },
   sheetHeader: {
     flexDirection: "row",
@@ -341,6 +432,7 @@ const styles = StyleSheet.create({
   chipsRow: {
     gap: 8,
     paddingVertical: 2,
+    paddingRight: 20,
   },
   chip: {
     paddingHorizontal: 14,
