@@ -6,17 +6,31 @@ import {
   useAudioRecorder,
 } from "expo-audio";
 import { File } from "expo-file-system";
+import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Linking, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AppState,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Animated, {
   Easing,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSequence,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
+import { Avatar } from "../../../components/avatar/Avatar";
 import {
   MemoryComposerModal,
   type SavedMemoryPayload,
@@ -28,6 +42,7 @@ import {
 } from "../../../components/ReminderSheet";
 import { Toast } from "../../../components/Toast";
 import { colors, fonts, radii } from "../../../constants/theme";
+import { useAvatar } from "../../../hooks/useAvatar";
 import { useProfileStats } from "../../../hooks/useProfileStats";
 import {
   fetchMemoryTypes,
@@ -43,13 +58,69 @@ import {
   transcribeAudio,
 } from "../../../lib/gemini";
 
-const PROMPTS = [
-  "What's on your mind?",
-  "What did you do today?",
+const ANY_TIME_PROMPTS = [
+  "Wassup?",
+  "How're you feeling?",
   "Anything worth remembering?",
-  "How are you feeling?",
-  "Any plans coming up?",
+  "Got a thought? Say it out loud.",
+  "What's one thing from today?",
+  "Spill it.",
+  "Any wins today?",
+  "Something on your mind?",
+  "What did you do today?",
+  "Who did you hang out with?",
 ];
+
+function getTimeOfDayPrompts(hour: number): string[] {
+  if (hour >= 5 && hour <= 11) {
+    return ["Morning! What's the plan today?", "How'd you sleep?"];
+  }
+  if (hour >= 12 && hour <= 16) {
+    return ["How's the day going?", "Lunch break thoughts?"];
+  }
+  if (hour >= 17 && hour <= 21) {
+    return ["How was today?", "What's the highlight of today?"];
+  }
+  return [
+    "Anything on your mind before bed?",
+    "One thing to remember from today?",
+  ];
+}
+
+function getNamePrompts(displayName: string | null): string[] {
+  const trimmed = displayName?.trim() ?? "";
+  if (!trimmed) return [];
+  const firstWord = trimmed.split(/\s+/)[0];
+  if (!firstWord) return [];
+  return [
+    `Hey ${firstWord}, wassup?`,
+    `${firstWord}, how're you feeling?`,
+    `What's up, ${firstWord}?`,
+  ];
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function pickInitialPrompt(now: Date, displayName: string | null): string {
+  const priority = [
+    ...getTimeOfDayPrompts(now.getHours()),
+    ...getNamePrompts(displayName),
+  ];
+  return priority[Math.floor(Math.random() * priority.length)];
+}
+
+const PROMPT_ROTATE_MS = 5000;
+const HEADER_AVATAR_SIZE = 64;
+const HEADER_GLOW_SIZE = Math.round(HEADER_AVATAR_SIZE * 1.8);
 
 const XP_BAR_WIDTH = 160;
 const MAX_RECORDING_MS = 60_000;
@@ -99,7 +170,14 @@ function deleteLocalFileSafe(uri: string | null) {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { width: screenWidth } = useWindowDimensions();
   const { stats, loading: statsLoading, refresh } = useProfileStats();
+  const {
+    base: avatarBase,
+    features: avatarFeatures,
+    loading: avatarLoading,
+  } = useAvatar({ stats, loading: statsLoading });
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const [memoryTypes, setMemoryTypes] = useState<MemoryType[]>([]);
@@ -126,9 +204,57 @@ export default function HomeScreen() {
     async () => {},
   );
 
-  const [promptIndex, setPromptIndex] = useState(0);
+  const [currentPrompt, setCurrentPrompt] = useState(() =>
+    pickInitialPrompt(new Date(), null),
+  );
+  const [levelUpPopTick, setLevelUpPopTick] = useState(0);
+  const promptBagRef = useRef<string[]>([]);
   const promptOpacity = useSharedValue(1);
   const xpFillWidth = useSharedValue(0);
+  const avatarPressScale = useSharedValue(1);
+  const avatarPopScale = useSharedValue(1);
+  const avatarGlowFlash = useSharedValue(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
+
+  const promptPool = useMemo(() => {
+    const hour = new Date().getHours();
+    return [
+      ...ANY_TIME_PROMPTS,
+      ...getTimeOfDayPrompts(hour),
+      ...getNamePrompts(stats?.display_name ?? null),
+    ];
+  }, [stats?.display_name]);
+
+  useEffect(() => {
+    promptBagRef.current = [];
+  }, [promptPool]);
+
+  const advancePrompt = useCallback(() => {
+    setCurrentPrompt((prev) => {
+      if (promptBagRef.current.length === 0) {
+        const fresh = shuffleArray(promptPool);
+        if (fresh.length > 1 && fresh[0] === prev) {
+          const lastIdx = fresh.length - 1;
+          const tmp = fresh[0];
+          fresh[0] = fresh[lastIdx];
+          fresh[lastIdx] = tmp;
+        }
+        promptBagRef.current = fresh;
+      }
+      return promptBagRef.current.shift() ?? prev;
+    });
+  }, [promptPool]);
+
+  const isPromptPaused =
+    orbMode === "listening" ||
+    orbMode === "transcribing" ||
+    composerVisible ||
+    reminderTarget !== null;
 
   useEffect(() => {
     let mounted = true;
@@ -148,13 +274,15 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
+    if (isPromptPaused) return;
+
     const interval = setInterval(() => {
       promptOpacity.value = withTiming(
         0,
         { duration: 280, easing: Easing.out(Easing.quad) },
         (finished) => {
           if (finished) {
-            runOnJS(setPromptIndex)((prev) => (prev + 1) % PROMPTS.length);
+            runOnJS(advancePrompt)();
             promptOpacity.value = withTiming(1, {
               duration: 340,
               easing: Easing.in(Easing.quad),
@@ -162,10 +290,10 @@ export default function HomeScreen() {
           }
         },
       );
-    }, 6000);
+    }, PROMPT_ROTATE_MS);
 
     return () => clearInterval(interval);
-  }, [promptOpacity]);
+  }, [isPromptPaused, promptOpacity, advancePrompt]);
 
   const clearRecordingTimer = useCallback(() => {
     if (recordingTimerRef.current) {
@@ -411,12 +539,34 @@ export default function HomeScreen() {
     });
   }, [progress, xpFillWidth]);
 
+  useEffect(() => {
+    if (levelUpPopTick === 0) return;
+    avatarPopScale.value = withSequence(
+      withSpring(1.18, { damping: 10, stiffness: 260 }),
+      withSpring(1, { damping: 14, stiffness: 220 }),
+    );
+    avatarGlowFlash.value = withSequence(
+      withTiming(1, { duration: 180 }),
+      withTiming(0, { duration: 450 }),
+    );
+  }, [levelUpPopTick, avatarPopScale, avatarGlowFlash]);
+
   const promptAnimatedStyle = useAnimatedStyle(() => ({
     opacity: promptOpacity.value,
   }));
 
   const xpBarAnimatedStyle = useAnimatedStyle(() => ({
     width: xpFillWidth.value,
+  }));
+
+  const avatarAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [
+      { scale: avatarPressScale.value * avatarPopScale.value },
+    ],
+  }));
+
+  const avatarFlashStyle = useAnimatedStyle(() => ({
+    opacity: avatarGlowFlash.value,
   }));
 
   const handleSaved = useCallback(
@@ -429,6 +579,7 @@ export default function HomeScreen() {
       enqueueToast("+5 XP", colors.primaryGlow);
       if (updated && prevLevel !== null && updated.level > prevLevel) {
         enqueueToast(`Level up: ${updated.level_name}`, colors.lime);
+        setLevelUpPopTick((t) => t + 1);
       }
     },
     [stats?.level, refresh, enqueueToast],
@@ -453,49 +604,137 @@ export default function HomeScreen() {
         },
       ]}
     >
-      {/* Top-left header block */}
-      <View style={styles.headerBlock}>
-        <View style={styles.brandRow}>
-          <Text style={styles.brandText}>Memorae</Text>
-          <View style={styles.brandDot} />
+      {/* Header row: left brand/XP + right Avatar */}
+      <View style={styles.headerRow}>
+        <View
+          style={[
+            styles.headerBlock,
+            { maxWidth: Math.max(160, screenWidth - 120) },
+          ]}
+        >
+          <View style={styles.brandRow}>
+            <Text style={styles.brandText}>Memorae</Text>
+            <View style={styles.brandDot} />
+          </View>
+
+          {statsLoading && !stats ? (
+            <View style={styles.headerSkeletonWrap}>
+              <View style={styles.headerLine2Skeleton} />
+              <View style={styles.xpTrack} />
+            </View>
+          ) : stats ? (
+            <View style={styles.statsBlock}>
+              <View style={styles.levelRow}>
+                <Text style={styles.levelText}>
+                  Lv {stats.level} · {stats.level_name}
+                </Text>
+                {!isMaxLevel ? (
+                  <Text style={styles.xpText}>
+                    {xpIntoLevel}/{xpNeeded} XP
+                  </Text>
+                ) : null}
+              </View>
+              <View style={styles.xpTrack}>
+                <Animated.View style={[styles.xpFillWrap, xpBarAnimatedStyle]}>
+                  <LinearGradient
+                    colors={[colors.primary, colors.pink]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.xpGradient}
+                  />
+                </Animated.View>
+              </View>
+            </View>
+          ) : null}
         </View>
 
-        {statsLoading && !stats ? (
-          <View style={styles.headerSkeletonWrap}>
-            <View style={styles.headerLine2Skeleton} />
-            <View style={styles.xpTrack} />
-          </View>
-        ) : stats ? (
-          <View style={styles.statsBlock}>
-            <View style={styles.levelRow}>
-              <Text style={styles.levelText}>
-                Lv {stats.level} · {stats.level_name}
-              </Text>
-              {!isMaxLevel ? (
-                <Text style={styles.xpText}>
-                  {xpIntoLevel}/{xpNeeded} XP
-                </Text>
-              ) : null}
-            </View>
-            <View style={styles.xpTrack}>
-              <Animated.View style={[styles.xpFillWrap, xpBarAnimatedStyle]}>
-                <LinearGradient
-                  colors={[colors.primary, colors.pink]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.xpGradient}
-                />
-              </Animated.View>
-            </View>
-          </View>
-        ) : null}
+        <View style={styles.avatarOuter}>
+          {avatarLoading ? (
+            <View style={styles.avatarSkeleton} />
+          ) : (
+            <>
+              <View pointerEvents="none" style={styles.avatarGlowWrap}>
+                <Svg
+                  width={HEADER_GLOW_SIZE}
+                  height={HEADER_GLOW_SIZE}
+                  viewBox={`0 0 ${HEADER_GLOW_SIZE} ${HEADER_GLOW_SIZE}`}
+                >
+                  <Defs>
+                    <RadialGradient
+                      id="homeHeaderAvatarGlow"
+                      cx="50%"
+                      cy="50%"
+                      r="50%"
+                    >
+                      <Stop
+                        offset="0%"
+                        stopColor={colors.primaryGlow}
+                        stopOpacity="0.28"
+                      />
+                      <Stop
+                        offset="100%"
+                        stopColor={colors.bg}
+                        stopOpacity="0"
+                      />
+                    </RadialGradient>
+                  </Defs>
+                  <Circle
+                    cx={HEADER_GLOW_SIZE / 2}
+                    cy={HEADER_GLOW_SIZE / 2}
+                    r={HEADER_AVATAR_SIZE * 0.9}
+                    fill="url(#homeHeaderAvatarGlow)"
+                  />
+                </Svg>
+              </View>
+
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.avatarFlashRing, avatarFlashStyle]}
+              />
+
+              <Pressable
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Open profile"
+                onPressIn={() => {
+                  avatarPressScale.value = withSpring(0.94, {
+                    damping: 16,
+                    stiffness: 300,
+                  });
+                }}
+                onPressOut={() => {
+                  avatarPressScale.value = withSpring(1, {
+                    damping: 16,
+                    stiffness: 300,
+                  });
+                }}
+                onPress={() => {
+                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  router.navigate("/(tabs)/profile");
+                }}
+                style={styles.avatarPressable}
+              >
+                <Animated.View
+                  style={[styles.avatarAnimated, avatarAnimatedStyle]}
+                >
+                  <Avatar
+                    base={avatarBase}
+                    features={avatarFeatures}
+                    size={HEADER_AVATAR_SIZE}
+                    animated
+                  />
+                </Animated.View>
+              </Pressable>
+            </>
+          )}
+        </View>
       </View>
 
       {/* Centered prompt + Orb + hint */}
       <View style={styles.centerArea}>
         <View style={styles.promptBox}>
           <Animated.Text style={[styles.promptText, promptAnimatedStyle]}>
-            {PROMPTS[promptIndex]}
+            {currentPrompt}
           </Animated.Text>
         </View>
 
@@ -567,11 +806,52 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.bg,
-    paddingHorizontal: 24,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingLeft: 24,
+    paddingRight: 20,
+    overflow: "visible",
   },
   headerBlock: {
     alignItems: "flex-start",
     gap: 6,
+    flexShrink: 1,
+  },
+  avatarOuter: {
+    width: HEADER_AVATAR_SIZE,
+    height: HEADER_AVATAR_SIZE,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "visible",
+  },
+  avatarGlowWrap: {
+    position: "absolute",
+    width: HEADER_GLOW_SIZE,
+    height: HEADER_GLOW_SIZE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarFlashRing: {
+    position: "absolute",
+    width: HEADER_AVATAR_SIZE + 14,
+    height: HEADER_AVATAR_SIZE + 14,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(192, 132, 252, 0.36)",
+  },
+  avatarPressable: {
+    overflow: "visible",
+  },
+  avatarAnimated: {
+    overflow: "visible",
+  },
+  avatarSkeleton: {
+    width: HEADER_AVATAR_SIZE,
+    height: HEADER_AVATAR_SIZE,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
   },
   brandRow: {
     flexDirection: "row",
@@ -645,6 +925,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 24,
     gap: 24,
   },
   promptBox: {
