@@ -436,7 +436,7 @@ Other rules:
 - Be careful with patterns: if only one or two memories support a claim, say so ("you've mentioned this once") instead of generalizing.
 - You CANNOT save, edit or delete memories or set reminders. Never say you will note something down. If the user wants something remembered, tell them to log it from the Home screen (tap the orb to type, or hold it to speak).
 - Don't diagnose or draw medical or psychological conclusions from memories. If the user sounds distressed, respond kindly and suggest talking to someone they trust.
-- Keep answers short (2 to 5 sentences) by default. For brainstorming or explanations you may go longer, up to about 10 short lines. Plain text only: no markdown symbols like ** or #. Short lines starting with "- " or "1." are fine for lists.
+- Structure: lead with the direct answer in the first sentence. Use short paragraphs separated by a blank line. For 3 or more items use a list, one item per line starting with "- " (or "1." for steps). You may wrap up to 3 key names or dates per answer in **double asterisks** for bold. No headers (#), tables, code fences, or any other markdown.
 Today is ${formatNowLocal(now)} (user's local time).
 MEMORIES:
 ${memoryLines}`;

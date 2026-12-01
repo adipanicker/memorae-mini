@@ -13,6 +13,8 @@ import Animated, {
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { colors, fonts, radii } from "../constants/theme";
 import type { AskMessage } from "../hooks/useAskChat";
+import { useTypewriter } from "../hooks/useTypewriter";
+import { FormattedText } from "./FormattedText";
 
 const MONTHS_SHORT = [
   "Jan",
@@ -38,7 +40,7 @@ function formatShortDate(iso: string): string {
 function MiniOrbAvatar() {
   return (
     <View style={styles.avatarWrap}>
-      <Svg width={24} height={24} viewBox="0 0 24 24">
+      <Svg width={26} height={26} viewBox="0 0 26 26">
         <Defs>
           <RadialGradient id="miniOrbGrad" cx="35%" cy="30%" r="65%">
             <Stop offset="0%" stopColor={colors.pink} stopOpacity="0.95" />
@@ -46,7 +48,7 @@ function MiniOrbAvatar() {
             <Stop offset="100%" stopColor={colors.blue} stopOpacity="0.9" />
           </RadialGradient>
         </Defs>
-        <Circle cx={12} cy={12} r={10} fill="url(#miniOrbGrad)" />
+        <Circle cx={13} cy={13} r={11} fill="url(#miniOrbGrad)" />
       </Svg>
     </View>
   );
@@ -91,11 +93,39 @@ export function TypingIndicator() {
 
 interface ChatBubbleProps {
   message: AskMessage;
+  animate?: boolean;
   onRetry: (errorMessageId: string) => void;
 }
 
-export function ChatBubble({ message, onRetry }: ChatBubbleProps) {
+export function ChatBubble({
+  message,
+  animate = false,
+  onRetry,
+}: ChatBubbleProps) {
   const [expanded, setExpanded] = useState(false);
+
+  const shouldAnimate =
+    message.role === "assistant" && !message.error && animate;
+
+  const { displayedText, isRevealing, skip } = useTypewriter(
+    message.content,
+    shouldAnimate,
+  );
+
+  const sourcesOpacity = useSharedValue(shouldAnimate ? 0 : 1);
+
+  useEffect(() => {
+    if (!isRevealing) {
+      sourcesOpacity.value = withTiming(1, {
+        duration: 240,
+        easing: Easing.out(Easing.quad),
+      });
+    }
+  }, [isRevealing, sourcesOpacity]);
+
+  const sourcesAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: sourcesOpacity.value,
+  }));
 
   if (message.role === "user") {
     return (
@@ -114,15 +144,16 @@ export function ChatBubble({ message, onRetry }: ChatBubbleProps) {
   return (
     <View style={styles.assistantRow}>
       <MiniOrbAvatar />
-      <View style={styles.assistantBody}>
-        <Text
-          style={[
-            styles.assistantText,
-            message.error && styles.errorText,
-          ]}
-        >
-          {message.content}
-        </Text>
+      <Pressable
+        onPress={skip}
+        disabled={!isRevealing}
+        style={styles.assistantBody}
+      >
+        {message.error ? (
+          <Text style={[styles.assistantErrorText]}>{message.content}</Text>
+        ) : (
+          <FormattedText text={displayedText} />
+        )}
 
         {message.error?.retryable ? (
           <Pressable
@@ -138,8 +169,8 @@ export function ChatBubble({ message, onRetry }: ChatBubbleProps) {
           </Pressable>
         ) : null}
 
-        {sources.length > 0 ? (
-          <View style={styles.sourcesWrap}>
+        {sources.length > 0 && !isRevealing ? (
+          <Animated.View style={[styles.sourcesWrap, sourcesAnimatedStyle]}>
             <Pressable
               onPress={() => setExpanded((prev) => !prev)}
               hitSlop={8}
@@ -171,9 +202,9 @@ export function ChatBubble({ message, onRetry }: ChatBubbleProps) {
                 })}
               </View>
             ) : null}
-          </View>
+          </Animated.View>
         ) : null}
-      </View>
+      </Pressable>
     </View>
   );
 }
@@ -212,15 +243,13 @@ const styles = StyleSheet.create({
   },
   assistantBody: {
     flex: 1,
+    maxWidth: "92%",
     gap: 8,
   },
-  assistantText: {
+  assistantErrorText: {
     fontFamily: fonts.regular,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.text,
-  },
-  errorText: {
+    fontSize: 16,
+    lineHeight: 24,
     color: colors.pink,
   },
   retryButton: {
@@ -282,7 +311,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    height: 24,
+    height: 26,
     paddingHorizontal: 4,
   },
   typingDot: {
