@@ -38,7 +38,7 @@ export function useKeyboardLift() {
 
   useEffect(() => {
     keyboardLift.value = withTiming(keyboardHeight, {
-      duration: 200,
+      duration: 180,
       easing: Easing.out(Easing.cubic),
     });
   }, [keyboardHeight, keyboardLift]);

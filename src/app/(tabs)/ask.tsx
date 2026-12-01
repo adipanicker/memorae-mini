@@ -1,9 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useCallback, useRef, type ComponentRef } from "react";
+import { useCallback, useMemo, useRef, type ComponentRef } from "react";
 import {
   FlatList,
   Keyboard,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -62,32 +63,16 @@ export default function AskScreen() {
   const userScrolledUpRef = useRef(false);
   const lastScrollAtRef = useRef(0);
 
-  const inputLiftStyle = useAnimatedStyle(() => {
-    const bottomOffset =
+  const bottomSpacerStyle = useAnimatedStyle(() => {
+    const height =
       keyboardLift.value > 0
-        ? keyboardLift.value + 10
+        ? keyboardLift.value + 8
         : interpolate(
-            progress.value,
-            [0, 1],
-            [collapsedInset, expandedInset],
-          );
-    return {
-      transform: [{ translateY: -bottomOffset }],
-    };
-  });
-
-  const listSpacerStyle = useAnimatedStyle(() => {
-    const bottomOffset =
-      keyboardLift.value > 0
-        ? keyboardLift.value + 10
-        : interpolate(
-            progress.value,
-            [0, 1],
-            [collapsedInset, expandedInset],
-          );
-    return {
-      height: bottomOffset + 64,
-    };
+          progress.value,
+          [0, 1],
+          [collapsedInset, expandedInset],
+        );
+    return { height };
   });
 
   const handleSend = useCallback(
@@ -108,13 +93,10 @@ export default function AskScreen() {
 
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const { contentOffset, contentSize, layoutMeasurement } =
-        event.nativeEvent;
-      const distanceFromBottom =
-        contentSize.height - (contentOffset.y + layoutMeasurement.height);
-      if (distanceFromBottom > 48) {
+      const distanceFromNewest = event.nativeEvent.contentOffset.y;
+      if (distanceFromNewest > 48) {
         userScrolledUpRef.current = true;
-      } else if (distanceFromBottom <= 20) {
+      } else if (distanceFromNewest <= 20) {
         userScrolledUpRef.current = false;
       }
     },
@@ -126,8 +108,13 @@ export default function AskScreen() {
     const now = Date.now();
     if (now - lastScrollAtRef.current < SCROLL_THROTTLE_MS) return;
     lastScrollAtRef.current = now;
-    listRef.current?.scrollToEnd({ animated: true });
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
   }, []);
+
+  const invertedMessages = useMemo(
+    () => [...messages].reverse(),
+    [messages],
+  );
 
   const isEmpty = messages.length === 0 && !isSending;
   const latestMessageId = messages[messages.length - 1]?.id;
@@ -155,69 +142,76 @@ export default function AskScreen() {
         </Pressable>
       </View>
 
-      {/* Body */}
-      {isEmpty ? (
-        <Pressable style={styles.emptyWrap} onPress={Keyboard.dismiss}>
-          <View
-            style={[
-              styles.emptyCenter,
-              { paddingBottom: Math.max(insets.bottom, 12) + 130 },
-            ]}
+      {/* Content area (shrinks when keyboard opens) */}
+      <View style={styles.contentArea}>
+        {isEmpty ? (
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.emptyScrollContent}
           >
-            <EmptyOrb />
-            <Text style={styles.emptyTitle}>Ask about your memories</Text>
-            <View style={styles.startersWrap}>
-              {STARTER_PROMPTS.map((prompt) => (
-                <Pressable
-                  key={prompt}
-                  onPress={() => handleSend(prompt)}
-                  style={({ pressed }) => [
-                    styles.starterChip,
-                    pressed && styles.starterChipPressed,
-                  ]}
-                >
-                  <Text style={styles.starterChipText}>{prompt}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        </Pressable>
-      ) : (
-        <FlatList
-          ref={listRef}
-          data={messages}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <ChatBubble
-              message={item}
-              animate={item.id === latestMessageId && !item.error}
-              onRetry={handleRetry}
-            />
-          )}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          onScroll={handleScroll}
-          scrollEventThrottle={100}
-          onScrollBeginDrag={Keyboard.dismiss}
-          onContentSizeChange={handleContentSizeChange}
-          ListFooterComponent={
-            <View style={styles.footerWrap}>
-              {isSending ? <TypingIndicator /> : null}
-              <Animated.View style={listSpacerStyle} />
-            </View>
-          }
-        />
-      )}
+            <Pressable
+              onPress={Keyboard.dismiss}
+              style={styles.emptyInner}
+            >
+              <EmptyOrb />
+              <Text style={styles.emptyTitle}>Ask about your memories</Text>
+              <View style={styles.startersWrap}>
+                {STARTER_PROMPTS.map((prompt) => (
+                  <Pressable
+                    key={prompt}
+                    onPress={() => handleSend(prompt)}
+                    style={({ pressed }) => [
+                      styles.starterChip,
+                      pressed && styles.starterChipPressed,
+                    ]}
+                  >
+                    <Text style={styles.starterChipText}>{prompt}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </Pressable>
+          </ScrollView>
+        ) : (
+          <FlatList
+            ref={listRef}
+            inverted
+            data={invertedMessages}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => (
+              <ChatBubble
+                message={item}
+                animate={item.id === latestMessageId && !item.error}
+                onRetry={handleRetry}
+              />
+            )}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            onScroll={handleScroll}
+            scrollEventThrottle={100}
+            onScrollBeginDrag={Keyboard.dismiss}
+            onContentSizeChange={handleContentSizeChange}
+            ListHeaderComponent={
+              isSending ? (
+                <View style={styles.typingWrap}>
+                  <TypingIndicator />
+                </View>
+              ) : undefined
+            }
+          />
+        )}
+      </View>
 
-      {/* Floating bottom input */}
-      <Animated.View
-        pointerEvents="box-none"
-        style={[styles.inputDock, inputLiftStyle]}
-      >
+      {/* In-flow input container */}
+      <View style={styles.inputContainer}>
         <ChatInput disabled={isSending} onSend={handleSend} />
-      </Animated.View>
+      </View>
+
+      {/* Animated bottom spacer (keyboard lift or tab bar inset) */}
+      <Animated.View style={bottomSpacerStyle} />
     </View>
   );
 }
@@ -256,14 +250,18 @@ const styles = StyleSheet.create({
   newChatPressed: {
     opacity: 0.75,
   },
-  emptyWrap: {
+  contentArea: {
     flex: 1,
   },
-  emptyCenter: {
-    flex: 1,
+  emptyScrollContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+  },
+  emptyInner: {
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 28,
+    paddingVertical: 16,
     gap: 16,
   },
   emptyTitle: {
@@ -297,16 +295,16 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 8,
+    gap: 14,
+  },
+  typingWrap: {
+    paddingTop: 2,
+  },
+  inputContainer: {
+    paddingHorizontal: 16,
+    paddingBottom: 20,
     paddingTop: 8,
-    gap: 14,
-  },
-  footerWrap: {
-    gap: 14,
-  },
-  inputDock: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    bottom: 0,
   },
 });
