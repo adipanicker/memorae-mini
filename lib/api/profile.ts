@@ -6,6 +6,7 @@ export interface ProfileStats {
   xp: number;
   level: number;
   level_name: string;
+  next_level: number | null;
   next_level_name: string | null;
   xp_to_next: number | null;
   level_min_xp: number;
@@ -16,7 +17,7 @@ export async function fetchProfileStats(): Promise<ProfileStats> {
   const { data, error } = await supabase
     .from("profile_stats")
     .select(
-      "display_name, avatar, xp, level, level_name, next_level_name, xp_to_next, level_min_xp, next_min_xp",
+      "display_name, avatar, xp, level, level_name, next_level, next_level_name, xp_to_next, level_min_xp, next_min_xp",
     )
     .single();
 
