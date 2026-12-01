@@ -18,6 +18,8 @@ export interface ToastProps {
   accentColor?: string;
   actionLabel?: string;
   onActionPress?: () => void;
+  secondaryActionLabel?: string;
+  onSecondaryActionPress?: () => void;
 }
 
 export function Toast({
@@ -28,12 +30,17 @@ export function Toast({
   accentColor = colors.primaryGlow,
   actionLabel,
   onActionPress,
+  secondaryActionLabel,
+  onSecondaryActionPress,
 }: ToastProps) {
   const insets = useSafeAreaInsets();
   const opacity = useSharedValue(0);
   const translateY = useSharedValue(14);
-  const hasAction = Boolean(actionLabel && onActionPress);
-  const effectiveDuration = duration ?? (hasAction ? 4000 : 2000);
+  const hasPrimary = Boolean(actionLabel && onActionPress);
+  const hasSecondary = Boolean(secondaryActionLabel && onSecondaryActionPress);
+  const hasActions = hasPrimary || hasSecondary;
+  const effectiveDuration =
+    duration ?? (hasSecondary ? 8000 : hasPrimary ? 4000 : 2000);
 
   useEffect(() => {
     if (!message) {
@@ -75,28 +82,67 @@ export function Toast({
 
   return (
     <View
-      pointerEvents={hasAction ? "box-none" : "none"}
+      pointerEvents={hasActions ? "box-none" : "none"}
       style={[
         styles.container,
         { bottom: Math.max(insets.bottom, 12) + 88 },
       ]}
     >
-      <Animated.View style={[styles.pill, animatedStyle]}>
-        <View style={[styles.dot, { backgroundColor: accentColor }]} />
-        <Text style={styles.text} numberOfLines={2}>
-          {message}
-        </Text>
-        {actionLabel && onActionPress ? (
-          <Pressable
-            onPress={() => {
-              onActionPress();
-              onDismiss();
-            }}
-            hitSlop={8}
-            style={styles.actionButton}
-          >
-            <Text style={styles.actionText}>{actionLabel}</Text>
-          </Pressable>
+      <Animated.View
+        style={[
+          styles.pill,
+          hasSecondary && styles.pillStacked,
+          animatedStyle,
+        ]}
+      >
+        <View style={styles.messageRow}>
+          <View style={[styles.dot, { backgroundColor: accentColor }]} />
+          <Text style={styles.text} numberOfLines={2}>
+            {message}
+          </Text>
+          {hasPrimary && !hasSecondary && actionLabel && onActionPress ? (
+            <Pressable
+              onPress={() => {
+                onActionPress();
+                onDismiss();
+              }}
+              hitSlop={8}
+              style={styles.actionButton}
+            >
+              <Text style={styles.actionText}>{actionLabel}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {hasSecondary ? (
+          <View style={styles.actionsRow}>
+            {actionLabel && onActionPress ? (
+              <Pressable
+                onPress={() => {
+                  onActionPress();
+                  onDismiss();
+                }}
+                hitSlop={8}
+                style={styles.actionChip}
+              >
+                <Text style={styles.actionText}>{actionLabel}</Text>
+              </Pressable>
+            ) : null}
+            {secondaryActionLabel && onSecondaryActionPress ? (
+              <Pressable
+                onPress={() => {
+                  onSecondaryActionPress();
+                  onDismiss();
+                }}
+                hitSlop={8}
+                style={styles.secondaryChip}
+              >
+                <Text style={styles.secondaryText}>
+                  {secondaryActionLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
       </Animated.View>
     </View>
@@ -112,9 +158,6 @@ const styles = StyleSheet.create({
     zIndex: 100,
   },
   pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: radii.pill,
@@ -128,6 +171,16 @@ const styles = StyleSheet.create({
     elevation: 8,
     maxWidth: "100%",
   },
+  pillStacked: {
+    borderRadius: radii.card,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  messageRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   dot: {
     width: 7,
     height: 7,
@@ -139,13 +192,36 @@ const styles = StyleSheet.create({
     color: colors.text,
     flexShrink: 1,
   },
+  actionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 10,
+  },
   actionButton: {
     paddingLeft: 6,
     paddingVertical: 2,
+  },
+  actionChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(139, 92, 246, 0.24)",
+  },
+  secondaryChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
   },
   actionText: {
     fontFamily: fonts.semiBold,
     fontSize: 13,
     color: colors.primaryGlow,
+  },
+  secondaryText: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    color: colors.textDim,
   },
 });

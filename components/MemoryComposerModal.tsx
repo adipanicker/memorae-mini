@@ -28,6 +28,7 @@ import { colors, fonts, radii } from "../constants/theme";
 import {
   createMemory,
   type MemoryKind,
+  type MemorySource,
   type MemoryType,
 } from "../lib/api/memories";
 
@@ -39,6 +40,8 @@ export interface SavedMemoryPayload {
 
 interface MemoryComposerModalProps {
   visible: boolean;
+  initialText?: string;
+  source?: MemorySource;
   memoryTypes: MemoryType[];
   typesLoading: boolean;
   onClose: () => void;
@@ -60,6 +63,8 @@ function sortMemoryTypes(types: MemoryType[]): MemoryType[] {
 
 export function MemoryComposerModal({
   visible,
+  initialText = "",
+  source = "text",
   memoryTypes,
   typesLoading,
   onClose,
@@ -79,6 +84,8 @@ export function MemoryComposerModal({
     >
       {visible ? (
         <ComposerContent
+          initialText={initialText}
+          source={source}
           memoryTypes={memoryTypes}
           typesLoading={typesLoading}
           onClose={onClose}
@@ -90,6 +97,8 @@ export function MemoryComposerModal({
 }
 
 function ComposerContent({
+  initialText = "",
+  source = "text",
   memoryTypes,
   typesLoading,
   onClose,
@@ -107,7 +116,7 @@ function ComposerContent({
     [memoryTypes],
   );
 
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [selectedType, setSelectedType] = useState(() =>
     resolveDefaultType(orderedTypes),
   );
@@ -195,6 +204,7 @@ function ComposerContent({
         content: trimmed,
         typeCode: selectedType,
         kind: remember ? "remember" : "note",
+        source,
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Keyboard.dismiss();

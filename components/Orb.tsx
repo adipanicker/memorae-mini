@@ -12,17 +12,21 @@ import Animated, {
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { colors } from "../constants/theme";
 
+export type OrbMode = "idle" | "listening" | "transcribing";
+
 interface OrbProps {
   size?: number;
-  listening: boolean;
+  mode: OrbMode;
   onTap: () => void;
   onListeningStart: () => void;
   onListeningEnd: () => void;
 }
 
+const HOLD_RETENTION = { top: 400, bottom: 400, left: 400, right: 400 };
+
 export function Orb({
   size = 220,
-  listening,
+  mode,
   onTap,
   onListeningStart,
   onListeningEnd,
@@ -30,15 +34,21 @@ export function Orb({
   const listeningRef = useRef(false);
 
   const breathScale = useSharedValue(1);
+  const orbOpacity = useSharedValue(1);
+  const orbRotation = useSharedValue(0);
   const ringScale = useSharedValue(0.92);
-  const ringOpacity = useSharedValue(0.42);
+  const ringOpacity = useSharedValue(0.36);
 
   useEffect(() => {
     cancelAnimation(breathScale);
+    cancelAnimation(orbOpacity);
+    cancelAnimation(orbRotation);
     cancelAnimation(ringScale);
     cancelAnimation(ringOpacity);
 
-    if (listening) {
+    if (mode === "listening") {
+      orbOpacity.value = withTiming(1, { duration: 150 });
+      orbRotation.value = 0;
       breathScale.value = withRepeat(
         withTiming(1.07, {
           duration: 550,
@@ -65,7 +75,30 @@ export function Orb({
         -1,
         false,
       );
+    } else if (mode === "transcribing") {
+      breathScale.value = withTiming(1.01, { duration: 300 });
+      orbOpacity.value = withRepeat(
+        withTiming(0.82, {
+          duration: 1100,
+          easing: Easing.inOut(Easing.sin),
+        }),
+        -1,
+        true,
+      );
+      orbRotation.value = 0;
+      orbRotation.value = withRepeat(
+        withTiming(360, {
+          duration: 5000,
+          easing: Easing.linear,
+        }),
+        -1,
+        false,
+      );
+      ringScale.value = withTiming(1.05, { duration: 300 });
+      ringOpacity.value = withTiming(0.22, { duration: 300 });
     } else {
+      orbOpacity.value = withTiming(1, { duration: 250 });
+      orbRotation.value = 0;
       breathScale.value = withRepeat(
         withTiming(1.04, {
           duration: 1500,
@@ -93,10 +126,14 @@ export function Orb({
         false,
       );
     }
-  }, [listening, breathScale, ringScale, ringOpacity]);
+  }, [mode, breathScale, orbOpacity, orbRotation, ringScale, ringOpacity]);
 
   const orbAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: breathScale.value }],
+    opacity: orbOpacity.value,
+    transform: [
+      { scale: breathScale.value },
+      { rotate: `${orbRotation.value}deg` },
+    ],
   }));
 
   const ringAnimatedStyle = useAnimatedStyle(() => ({
@@ -105,6 +142,7 @@ export function Orb({
   }));
 
   const handleLongPress = () => {
+    if (mode === "transcribing") return;
     listeningRef.current = true;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     onListeningStart();
@@ -118,6 +156,7 @@ export function Orb({
   };
 
   const handlePress = () => {
+    if (mode === "transcribing") return;
     if (!listeningRef.current) {
       onTap();
     }
@@ -129,7 +168,6 @@ export function Orb({
 
   return (
     <View style={[styles.container, { width: size, height: size }]}>
-      {/* Expanding outer ring pulse */}
       <Animated.View
         pointerEvents="none"
         style={[
@@ -138,7 +176,12 @@ export function Orb({
             width: coreSize,
             height: coreSize,
             borderRadius: coreRadius,
-            borderColor: listening ? colors.pink : colors.primaryGlow,
+            borderColor:
+              mode === "listening"
+                ? colors.pink
+                : mode === "transcribing"
+                  ? colors.blue
+                  : colors.primaryGlow,
           },
           ringAnimatedStyle,
         ]}
@@ -149,6 +192,8 @@ export function Orb({
         onLongPress={handleLongPress}
         onPressOut={handlePressOut}
         delayLongPress={400}
+        pressRetentionOffset={HOLD_RETENTION}
+        disabled={mode === "transcribing"}
         accessibilityRole="button"
         accessibilityLabel="Memorae orb. Tap to type, hold to speak."
         style={styles.pressable}
@@ -210,39 +255,30 @@ export function Orb({
               </RadialGradient>
             </Defs>
 
-            {/* Layer 1: Faint outer glow */}
             <Circle
               cx={center}
               cy={center}
               r={center}
               fill="url(#orbOuterGlow)"
             />
-
-            {/* Layer 2: Core sphere */}
             <Circle
               cx={center}
               cy={center}
               r={coreRadius}
               fill="url(#orbBase)"
             />
-
-            {/* Layer 3: Pink nebula */}
             <Circle
               cx={center}
               cy={center}
               r={coreRadius}
               fill="url(#orbPink)"
             />
-
-            {/* Layer 4: Blue nebula */}
             <Circle
               cx={center}
               cy={center}
               r={coreRadius}
               fill="url(#orbBlue)"
             />
-
-            {/* Layer 5: Soft highlight */}
             <Circle
               cx={center}
               cy={center}
@@ -270,4 +306,3 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 });
-

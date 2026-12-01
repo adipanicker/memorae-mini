@@ -1,6 +1,7 @@
 import { supabase } from "../supabase";
 
 export type MemoryKind = "note" | "remember";
+export type MemorySource = "text" | "voice";
 
 export interface MemoryType {
   code: string;
@@ -11,6 +12,7 @@ export interface CreateMemoryInput {
   content: string;
   typeCode: string;
   kind: MemoryKind;
+  source?: MemorySource;
 }
 
 export interface CreateMemoryResult {
@@ -35,6 +37,7 @@ export async function createMemory({
   content,
   typeCode,
   kind,
+  source = "text",
 }: CreateMemoryInput): Promise<CreateMemoryResult> {
   const { data, error } = await supabase
     .from("memories")
@@ -42,7 +45,7 @@ export async function createMemory({
       content,
       type_code: typeCode,
       kind,
-      source: "text",
+      source,
     })
     .select("id, kind")
     .single();

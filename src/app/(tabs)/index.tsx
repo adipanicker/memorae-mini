@@ -1,6 +1,14 @@
+import {
+  getRecordingPermissionsAsync,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from "expo-audio";
+import { File } from "expo-file-system";
 import { LinearGradient } from "expo-linear-gradient";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import { AppState, Linking, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
   runOnJS,
@@ -13,7 +21,7 @@ import {
   MemoryComposerModal,
   type SavedMemoryPayload,
 } from "../../../components/MemoryComposerModal";
-import { Orb } from "../../../components/Orb";
+import { Orb, type OrbMode } from "../../../components/Orb";
 import {
   ReminderSheet,
   type ReminderTarget,
@@ -21,7 +29,19 @@ import {
 import { Toast } from "../../../components/Toast";
 import { colors, fonts, radii } from "../../../constants/theme";
 import { useProfileStats } from "../../../hooks/useProfileStats";
-import { fetchMemoryTypes, type MemoryType } from "../../../lib/api/memories";
+import {
+  fetchMemoryTypes,
+  type MemorySource,
+  type MemoryType,
+} from "../../../lib/api/memories";
+import {
+  GeminiAuthError,
+  GeminiBusyError,
+  GeminiEmptyError,
+  GeminiQuotaError,
+  GeminiRequestError,
+  transcribeAudio,
+} from "../../../lib/gemini";
 
 const PROMPTS = [
   "What's on your mind?",
@@ -32,6 +52,8 @@ const PROMPTS = [
 ];
 
 const XP_BAR_WIDTH = 160;
+const MAX_RECORDING_MS = 60_000;
+const MIN_RECORDING_MS = 1_000;
 
 interface ToastItem {
   id: number;
@@ -39,22 +61,70 @@ interface ToastItem {
   accentColor?: string;
   actionLabel?: string;
   onActionPress?: () => void;
+  secondaryActionLabel?: string;
+  onSecondaryActionPress?: () => void;
+}
+
+function formatTimer(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.min(60, totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function getTranscriptionErrorMessage(err: unknown): string {
+  if (err instanceof GeminiBusyError) return "Gemini is busy right now";
+  if (err instanceof GeminiQuotaError) {
+    return "Voice limit reached, try again in a minute";
+  }
+  if (err instanceof GeminiEmptyError) return "Couldn't hear anything";
+  if (err instanceof GeminiRequestError) {
+    return "Couldn't process that recording, try again";
+  }
+  if (err instanceof GeminiAuthError) return "Voice isn't configured correctly";
+  return "No connection";
+}
+
+function deleteLocalFileSafe(uri: string | null) {
+  if (!uri) return;
+  try {
+    const file = new File(uri);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Ignore local cleanup failure
+  }
 }
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { stats, loading: statsLoading, refresh } = useProfileStats();
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const [memoryTypes, setMemoryTypes] = useState<MemoryType[]>([]);
   const [typesLoading, setTypesLoading] = useState(true);
 
   const [composerVisible, setComposerVisible] = useState(false);
+  const [composerInitialText, setComposerInitialText] = useState("");
+  const [composerSource, setComposerSource] = useState<MemorySource>("text");
   const [reminderTarget, setReminderTarget] = useState<ReminderTarget | null>(
     null,
   );
-  const [listening, setListening] = useState(false);
+
+  const [orbMode, setOrbMode] = useState<OrbMode>("idle");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [toastQueue, setToastQueue] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
+
+  const recordingActiveRef = useRef(false);
+  const holdReleasedRef = useRef(false);
+  const recordingStartMsRef = useRef(0);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pendingAudioUriRef = useRef<string | null>(null);
+  const runTranscriptionRef = useRef<(uri: string) => Promise<void>>(
+    async () => {},
+  );
 
   const [promptIndex, setPromptIndex] = useState(0);
   const promptOpacity = useSharedValue(1);
@@ -97,6 +167,225 @@ export default function HomeScreen() {
     return () => clearInterval(interval);
   }, [promptOpacity]);
 
+  const clearRecordingTimer = useCallback(() => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  }, []);
+
+  const discardPendingAudio = useCallback(() => {
+    deleteLocalFileSafe(pendingAudioUriRef.current);
+    pendingAudioUriRef.current = null;
+  }, []);
+
+  const openTextComposer = useCallback(() => {
+    setComposerInitialText("");
+    setComposerSource("text");
+    setComposerVisible(true);
+  }, []);
+
+  const enqueueToast = useCallback(
+    (
+      message: string,
+      accentColor?: string,
+      action?: {
+        actionLabel: string;
+        onActionPress: () => void;
+        secondaryActionLabel?: string;
+        onSecondaryActionPress?: () => void;
+      },
+    ) => {
+      toastIdRef.current += 1;
+      const id = toastIdRef.current;
+      setToastQueue((prev) => [
+        ...prev,
+        {
+          id,
+          message,
+          accentColor,
+          actionLabel: action?.actionLabel,
+          onActionPress: action?.onActionPress,
+          secondaryActionLabel: action?.secondaryActionLabel,
+          onSecondaryActionPress: action?.onSecondaryActionPress,
+        },
+      ]);
+    },
+    [],
+  );
+
+  const dismissToast = useCallback(() => {
+    setToastQueue((prev) => prev.slice(1));
+  }, []);
+
+  const runTranscription = useCallback(
+    async (uri: string) => {
+      setOrbMode("transcribing");
+      try {
+        const transcript = await transcribeAudio(uri, "audio/m4a");
+        pendingAudioUriRef.current = null;
+        setOrbMode("idle");
+        setComposerInitialText(transcript);
+        setComposerSource("voice");
+        setComposerVisible(true);
+      } catch (err) {
+        setOrbMode("idle");
+        pendingAudioUriRef.current = uri;
+        enqueueToast(getTranscriptionErrorMessage(err), colors.pink, {
+          actionLabel: "Retry",
+          onActionPress: () => {
+            if (pendingAudioUriRef.current) {
+              void runTranscriptionRef.current(pendingAudioUriRef.current);
+            }
+          },
+          secondaryActionLabel: "Type instead",
+          onSecondaryActionPress: () => {
+            discardPendingAudio();
+            openTextComposer();
+          },
+        });
+      }
+    },
+    [discardPendingAudio, enqueueToast, openTextComposer],
+  );
+
+  useEffect(() => {
+    runTranscriptionRef.current = runTranscription;
+  }, [runTranscription]);
+
+  const stopAndTranscribe = useCallback(async () => {
+    if (!recordingActiveRef.current) return;
+    recordingActiveRef.current = false;
+    clearRecordingTimer();
+
+    const durationMs = Date.now() - recordingStartMsRef.current;
+
+    try {
+      await recorder.stop();
+    } catch {
+      // Ignore stop error and inspect uri/duration below
+    } finally {
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    }
+
+    const uri = recorder.uri;
+
+    if (durationMs < MIN_RECORDING_MS || !uri) {
+      deleteLocalFileSafe(uri);
+      setOrbMode("idle");
+      setElapsedSeconds(0);
+      enqueueToast("Too short, hold a bit longer", colors.blue);
+      return;
+    }
+
+    setElapsedSeconds(0);
+    await runTranscription(uri);
+  }, [clearRecordingTimer, enqueueToast, recorder, runTranscription]);
+
+  const discardActiveRecording = useCallback(async () => {
+    if (!recordingActiveRef.current) return;
+    recordingActiveRef.current = false;
+    clearRecordingTimer();
+    setOrbMode("idle");
+    setElapsedSeconds(0);
+
+    try {
+      await recorder.stop();
+    } catch {
+      // Ignore
+    } finally {
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    }
+
+    deleteLocalFileSafe(recorder.uri);
+  }, [clearRecordingTimer, recorder]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active" && recordingActiveRef.current) {
+        void discardActiveRecording();
+      }
+    });
+    return () => {
+      sub.remove();
+      clearRecordingTimer();
+    };
+  }, [clearRecordingTimer, discardActiveRecording]);
+
+  const handleListeningStart = useCallback(async () => {
+    if (orbMode !== "idle" || recordingActiveRef.current) return;
+    holdReleasedRef.current = false;
+
+    const currentPerm = await getRecordingPermissionsAsync();
+    const granted = currentPerm.granted
+      ? true
+      : (await requestRecordingPermissionsAsync()).granted;
+
+    if (!granted) {
+      enqueueToast("Microphone is off", colors.pink, {
+        actionLabel: "Settings",
+        onActionPress: () => {
+          void Linking.openSettings();
+        },
+      });
+      return;
+    }
+
+    if (holdReleasedRef.current) return;
+
+    try {
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+
+      if (holdReleasedRef.current) {
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+        return;
+      }
+
+      await recorder.prepareToRecordAsync();
+      if (holdReleasedRef.current) {
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+        return;
+      }
+
+      recorder.record();
+      recordingActiveRef.current = true;
+      recordingStartMsRef.current = Date.now();
+      setElapsedSeconds(0);
+      setOrbMode("listening");
+
+      clearRecordingTimer();
+      recordingTimerRef.current = setInterval(() => {
+        const elapsedMs = Date.now() - recordingStartMsRef.current;
+        setElapsedSeconds(Math.floor(elapsedMs / 1000));
+        if (elapsedMs >= MAX_RECORDING_MS) {
+          void stopAndTranscribe();
+        }
+      }, 250);
+    } catch {
+      recordingActiveRef.current = false;
+      clearRecordingTimer();
+      setOrbMode("idle");
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+      enqueueToast("Could not start recording", colors.pink);
+    }
+  }, [
+    clearRecordingTimer,
+    enqueueToast,
+    orbMode,
+    recorder,
+    stopAndTranscribe,
+  ]);
+
+  const handleListeningEnd = useCallback(() => {
+    holdReleasedRef.current = true;
+    if (recordingActiveRef.current) {
+      void stopAndTranscribe();
+    }
+  }, [stopAndTranscribe]);
+
   const isMaxLevel =
     stats !== null &&
     (stats.next_min_xp === null ||
@@ -130,32 +419,6 @@ export default function HomeScreen() {
     width: xpFillWidth.value,
   }));
 
-  const enqueueToast = useCallback(
-    (
-      message: string,
-      accentColor?: string,
-      action?: { actionLabel: string; onActionPress: () => void },
-    ) => {
-      toastIdRef.current += 1;
-      const id = toastIdRef.current;
-      setToastQueue((prev) => [
-        ...prev,
-        {
-          id,
-          message,
-          accentColor,
-          actionLabel: action?.actionLabel,
-          onActionPress: action?.onActionPress,
-        },
-      ]);
-    },
-    [],
-  );
-
-  const dismissToast = useCallback(() => {
-    setToastQueue((prev) => prev.slice(1));
-  }, []);
-
   const handleSaved = useCallback(
     async (saved: SavedMemoryPayload) => {
       const prevLevel = stats?.level ?? null;
@@ -172,6 +435,13 @@ export default function HomeScreen() {
   );
 
   const currentToast = toastQueue[0] ?? null;
+
+  const hintLabel =
+    orbMode === "listening"
+      ? `Listening... release to send  ${formatTimer(elapsedSeconds)}`
+      : orbMode === "transcribing"
+        ? "Transcribing..."
+        : "Tap to type · Hold to speak";
 
   return (
     <View
@@ -231,22 +501,29 @@ export default function HomeScreen() {
 
         <Orb
           size={236}
-          listening={listening}
-          onTap={() => setComposerVisible(true)}
-          onListeningStart={() => setListening(true)}
-          onListeningEnd={() => {
-            setListening(false);
-            enqueueToast("Voice logging coming next", colors.blue);
+          mode={orbMode}
+          onTap={openTextComposer}
+          onListeningStart={() => {
+            void handleListeningStart();
           }}
+          onListeningEnd={handleListeningEnd}
         />
 
-        <Text style={[styles.hintText, listening && styles.listeningText]}>
-          {listening ? "Listening..." : "Tap to type · Hold to speak"}
+        <Text
+          style={[
+            styles.hintText,
+            orbMode === "listening" && styles.listeningText,
+            orbMode === "transcribing" && styles.transcribingText,
+          ]}
+        >
+          {hintLabel}
         </Text>
       </View>
 
       <MemoryComposerModal
         visible={composerVisible}
+        initialText={composerInitialText}
+        source={composerSource}
         memoryTypes={memoryTypes}
         typesLoading={typesLoading}
         onClose={() => setComposerVisible(false)}
@@ -278,6 +555,8 @@ export default function HomeScreen() {
         accentColor={currentToast?.accentColor}
         actionLabel={currentToast?.actionLabel}
         onActionPress={currentToast?.onActionPress}
+        secondaryActionLabel={currentToast?.secondaryActionLabel}
+        onSecondaryActionPress={currentToast?.onSecondaryActionPress}
         onDismiss={dismissToast}
       />
     </View>
@@ -390,5 +669,9 @@ const styles = StyleSheet.create({
   listeningText: {
     fontFamily: fonts.medium,
     color: colors.pink,
+  },
+  transcribingText: {
+    fontFamily: fonts.medium,
+    color: colors.primaryGlow,
   },
 });
