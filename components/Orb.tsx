@@ -17,7 +17,10 @@ export type OrbMode = "idle" | "listening" | "transcribing";
 interface OrbProps {
   size?: number;
   mode: OrbMode;
+  paused?: boolean;
   onTap: () => void;
+  onPressIn?: () => void;
+  onPressEnd?: () => void;
   onListeningStart: () => void;
   onListeningEnd: () => void;
 }
@@ -27,7 +30,10 @@ const HOLD_RETENTION = { top: 400, bottom: 400, left: 400, right: 400 };
 export function Orb({
   size = 220,
   mode,
+  paused = false,
   onTap,
+  onPressIn,
+  onPressEnd,
   onListeningStart,
   onListeningEnd,
 }: OrbProps) {
@@ -45,6 +51,10 @@ export function Orb({
     cancelAnimation(orbRotation);
     cancelAnimation(ringScale);
     cancelAnimation(ringOpacity);
+
+    if (paused) {
+      return;
+    }
 
     if (mode === "listening") {
       orbOpacity.value = withTiming(1, { duration: 150 });
@@ -126,7 +136,7 @@ export function Orb({
         false,
       );
     }
-  }, [mode, breathScale, orbOpacity, orbRotation, ringScale, ringOpacity]);
+  }, [mode, paused, breathScale, orbOpacity, orbRotation, ringScale, ringOpacity]);
 
   const orbAnimatedStyle = useAnimatedStyle(() => ({
     opacity: orbOpacity.value,
@@ -149,6 +159,7 @@ export function Orb({
   };
 
   const handlePressOut = () => {
+    onPressEnd?.();
     if (listeningRef.current) {
       listeningRef.current = false;
       onListeningEnd();
@@ -189,6 +200,7 @@ export function Orb({
 
       <Pressable
         onPress={handlePress}
+        onPressIn={onPressIn}
         onLongPress={handleLongPress}
         onPressOut={handlePressOut}
         delayLongPress={400}

@@ -7,6 +7,7 @@ import {
 } from "expo-audio";
 import { File } from "expo-file-system";
 import * as Haptics from "expo-haptics";
+import { useIsFocused } from "expo-router/react-navigation";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -40,6 +41,7 @@ import {
   ReminderSheet,
   type ReminderTarget,
 } from "../../../components/ReminderSheet";
+import { useSwipeLock } from "../../../components/SwipeLockContext";
 import { Toast } from "../../../components/Toast";
 import { colors, fonts, radii } from "../../../constants/theme";
 import { useAvatar } from "../../../hooks/useAvatar";
@@ -171,6 +173,8 @@ function deleteLocalFileSafe(uri: string | null) {
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const isFocused = useIsFocused();
+  const { acquire, release } = useSwipeLock();
   const { width: screenWidth } = useWindowDimensions();
   const { stats, loading: statsLoading, refresh } = useProfileStats();
   const {
@@ -191,6 +195,7 @@ export default function HomeScreen() {
   );
 
   const [orbMode, setOrbMode] = useState<OrbMode>("idle");
+  const [orbPressed, setOrbPressed] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [toastQueue, setToastQueue] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
@@ -214,6 +219,21 @@ export default function HomeScreen() {
   const avatarPressScale = useSharedValue(1);
   const avatarPopScale = useSharedValue(1);
   const avatarGlowFlash = useSharedValue(0);
+
+  const shouldLockOrb =
+    orbPressed || orbMode === "listening" || orbMode === "transcribing";
+
+  useEffect(() => {
+    if (shouldLockOrb) {
+      acquire("orb");
+    } else {
+      release("orb");
+    }
+  }, [shouldLockOrb, acquire, release]);
+
+  useEffect(() => {
+    return () => release("orb");
+  }, [release]);
 
   useFocusEffect(
     useCallback(() => {
@@ -721,7 +741,7 @@ export default function HomeScreen() {
                     base={avatarBase}
                     features={avatarFeatures}
                     size={HEADER_AVATAR_SIZE}
-                    animated
+                    animated={isFocused}
                   />
                 </Animated.View>
               </Pressable>
@@ -741,7 +761,10 @@ export default function HomeScreen() {
         <Orb
           size={236}
           mode={orbMode}
+          paused={!isFocused}
           onTap={openTextComposer}
+          onPressIn={() => setOrbPressed(true)}
+          onPressEnd={() => setOrbPressed(false)}
           onListeningStart={() => {
             void handleListeningStart();
           }}

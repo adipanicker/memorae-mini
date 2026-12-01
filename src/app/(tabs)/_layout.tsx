@@ -1,14 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
+import {
+  TopTabs,
+  type MaterialTopTabBarProps,
+} from "expo-router/js-top-tabs";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
-import { Tabs } from "expo-router";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ComponentProps,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Keyboard,
   PanResponder,
@@ -22,14 +19,17 @@ import Animated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
+import {
+  SwipeLockProvider,
+  useSwipeLock,
+} from "../../../components/SwipeLockContext";
 import { TabBarProvider, useTabBar } from "../../../components/TabBarContext";
 import { colors, fonts, radii } from "../../../constants/theme";
 
-type TabBarProps = Parameters<
-  NonNullable<ComponentProps<typeof Tabs>["tabBar"]>
->[0];
+export const MaterialTopTabs = TopTabs;
 
 type IoniconName = keyof typeof Ionicons.glyphMap;
 
@@ -43,14 +43,49 @@ const TAB_ICONS: Record<string, { active: IoniconName; inactive: IoniconName }> 
 const INITIAL_COLLAPSE_DELAY_MS = 1200;
 const AUTO_COLLAPSE_DELAY_MS = 4000;
 
+function PageDot({ active }: { active: boolean }) {
+  const width = useSharedValue(active ? 18 : 6);
+  const opacity = useSharedValue(active ? 1 : 0.35);
+
+  useEffect(() => {
+    width.value = withSpring(active ? 18 : 6, {
+      damping: 18,
+      stiffness: 260,
+      mass: 0.7,
+    });
+    opacity.value = withSpring(active ? 1 : 0.35, {
+      damping: 18,
+      stiffness: 260,
+      mass: 0.7,
+    });
+  }, [active, width, opacity]);
+
+  const dotStyle = useAnimatedStyle(() => ({
+    width: width.value,
+    opacity: opacity.value,
+  }));
+
+  return (
+    <Animated.View
+      style={[
+        styles.pageDot,
+        active ? styles.pageDotActive : styles.pageDotInactive,
+        dotStyle,
+      ]}
+    />
+  );
+}
+
 function FloatingTabBar({
   state,
   descriptors,
   emitter,
   navigateToTab,
   insets,
-}: TabBarProps) {
+}: MaterialTopTabBarProps) {
   const { progress, expanded, expand, collapse } = useTabBar();
+  const { acquire, release } = useSwipeLock();
+
   const currentRouteName = state.routes[state.index]?.name ?? "index";
   const isHome = currentRouteName === "index";
 
@@ -95,10 +130,12 @@ function FloatingTabBar({
 
     const showSub = Keyboard.addListener(showEvent, () => {
       setKeyboardVisible(true);
+      acquire("keyboard");
       collapse();
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
       setKeyboardVisible(false);
+      release("keyboard");
       if (isHome) {
         expand();
       }
@@ -107,8 +144,9 @@ function FloatingTabBar({
     return () => {
       showSub.remove();
       hideSub.remove();
+      release("keyboard");
     };
-  }, [collapse, expand, isHome]);
+  }, [acquire, collapse, expand, isHome, release]);
 
   useEffect(() => {
     keyboardHiddenSV.value = withTiming(keyboardVisible ? 0 : 1, {
@@ -143,7 +181,7 @@ function FloatingTabBar({
 
   return (
     <View pointerEvents="box-none" style={styles.overlayRoot}>
-      {/* Slim handle pill when collapsed */}
+      {/* Collapsed page-indicator dots */}
       <Animated.View
         pointerEvents={isHandleInteractive ? "auto" : "none"}
         style={[
@@ -152,10 +190,14 @@ function FloatingTabBar({
           handleAnimatedStyle,
         ]}
         accessibilityRole="button"
-        accessibilityLabel="Show navigation"
+        accessibilityLabel={`Show navigation, page ${state.index + 1} of ${state.routes.length}`}
         {...handlePanResponder.panHandlers}
       >
-        <View style={styles.handlePill} />
+        <View style={styles.dotsRow}>
+          {state.routes.map((route, idx) => (
+            <PageDot key={route.key} active={state.index === idx} />
+          ))}
+        </View>
       </Animated.View>
 
       {/* Floating translucent tab bar */}
@@ -263,26 +305,45 @@ function FloatingTabBar({
   );
 }
 
+function TabsNavigator() {
+  const { locked } = useSwipeLock();
+
+  return (
+    <MaterialTopTabs
+      tabBarPosition="bottom"
+      screenOptions={{
+        lazy: true,
+        lazyPreloadDistance: 1,
+        lazyPlaceholder: () => <View style={styles.lazyPlaceholder} />,
+        sceneStyle: { backgroundColor: colors.bg },
+        swipeEnabled: !locked,
+        animationEnabled: true,
+      }}
+      tabBar={(props: MaterialTopTabBarProps) => <FloatingTabBar {...props} />}
+    >
+      <MaterialTopTabs.Screen name="index" options={{ title: "Memorae" }} />
+      <MaterialTopTabs.Screen name="ask" options={{ title: "Ask" }} />
+      <MaterialTopTabs.Screen name="memories" options={{ title: "Memories" }} />
+      <MaterialTopTabs.Screen name="profile" options={{ title: "Profile" }} />
+    </MaterialTopTabs>
+  );
+}
+
 export default function TabsLayout() {
   return (
-    <TabBarProvider>
-      <Tabs
-        screenOptions={{
-          headerShown: false,
-          sceneStyle: { backgroundColor: colors.bg },
-        }}
-        tabBar={(props) => <FloatingTabBar {...props} />}
-      >
-        <Tabs.Screen name="index" options={{ title: "Memorae" }} />
-        <Tabs.Screen name="ask" options={{ title: "Ask" }} />
-        <Tabs.Screen name="memories" options={{ title: "Memories" }} />
-        <Tabs.Screen name="profile" options={{ title: "Profile" }} />
-      </Tabs>
-    </TabBarProvider>
+    <SwipeLockProvider>
+      <TabBarProvider>
+        <TabsNavigator />
+      </TabBarProvider>
+    </SwipeLockProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  lazyPlaceholder: {
+    flex: 1,
+    backgroundColor: colors.bg,
+  },
   overlayRoot: {
     position: "absolute",
     left: 0,
@@ -298,16 +359,26 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  handlePill: {
-    width: 44,
-    height: 5,
+  dotsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  pageDot: {
+    height: 6,
     borderRadius: radii.pill,
-    backgroundColor: "rgba(192, 132, 252, 0.48)",
+  },
+  pageDotActive: {
+    backgroundColor: colors.primaryGlow,
     shadowColor: colors.primaryGlow,
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.7,
+    shadowOpacity: 0.75,
     shadowRadius: 6,
     elevation: 4,
+  },
+  pageDotInactive: {
+    backgroundColor: "#FFFFFF",
   },
   wrapper: {
     position: "absolute",
