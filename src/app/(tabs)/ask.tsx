@@ -10,12 +10,16 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { AuraBackground } from "../../../components/AuraBackground";
 import { ChatBubble, TypingIndicator } from "../../../components/ChatBubble";
 import { ChatInput } from "../../../components/ChatInput";
+import { useTabBar } from "../../../components/TabBarContext";
 import { colors, fonts, radii } from "../../../constants/theme";
 import { useAskChat, type AskMessage } from "../../../hooks/useAskChat";
 import { useKeyboardLift } from "../../../hooks/useKeyboardLift";
@@ -51,15 +55,40 @@ function EmptyOrb() {
 export default function AskScreen() {
   const insets = useSafeAreaInsets();
   const { messages, isSending, send, retry, reset } = useAskChat();
-  const { keyboardHeight, isKeyboardVisible, keyboardLift } = useKeyboardLift();
+  const { keyboardLift } = useKeyboardLift();
+  const { progress, collapsedInset, expandedInset } = useTabBar();
 
   const listRef = useRef<ComponentRef<typeof FlatList<AskMessage>>>(null);
   const userScrolledUpRef = useRef(false);
   const lastScrollAtRef = useRef(0);
 
-  const inputLiftStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -keyboardLift.value }],
-  }));
+  const inputLiftStyle = useAnimatedStyle(() => {
+    const bottomOffset =
+      keyboardLift.value > 0
+        ? keyboardLift.value + 10
+        : interpolate(
+            progress.value,
+            [0, 1],
+            [collapsedInset, expandedInset],
+          );
+    return {
+      transform: [{ translateY: -bottomOffset }],
+    };
+  });
+
+  const listSpacerStyle = useAnimatedStyle(() => {
+    const bottomOffset =
+      keyboardLift.value > 0
+        ? keyboardLift.value + 10
+        : interpolate(
+            progress.value,
+            [0, 1],
+            [collapsedInset, expandedInset],
+          );
+    return {
+      height: bottomOffset + 64,
+    };
+  });
 
   const handleSend = useCallback(
     (text: string) => {
@@ -102,10 +131,6 @@ export default function AskScreen() {
 
   const isEmpty = messages.length === 0 && !isSending;
   const latestMessageId = messages[messages.length - 1]?.id;
-
-  const listBottomPadding = isKeyboardVisible
-    ? keyboardHeight + 84
-    : Math.max(insets.bottom, 12) + 150;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + 12 }]}>
@@ -169,10 +194,7 @@ export default function AskScreen() {
               onRetry={handleRetry}
             />
           )}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: listBottomPadding },
-          ]}
+          contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
@@ -180,22 +202,19 @@ export default function AskScreen() {
           scrollEventThrottle={100}
           onScrollBeginDrag={Keyboard.dismiss}
           onContentSizeChange={handleContentSizeChange}
-          ListFooterComponent={isSending ? <TypingIndicator /> : undefined}
+          ListFooterComponent={
+            <View style={styles.footerWrap}>
+              {isSending ? <TypingIndicator /> : null}
+              <Animated.View style={listSpacerStyle} />
+            </View>
+          }
         />
       )}
 
       {/* Floating bottom input */}
       <Animated.View
         pointerEvents="box-none"
-        style={[
-          styles.inputDock,
-          {
-            paddingBottom: isKeyboardVisible
-              ? 10
-              : Math.max(insets.bottom, 12) + 76,
-          },
-          inputLiftStyle,
-        ]}
+        style={[styles.inputDock, inputLiftStyle]}
       >
         <ChatInput disabled={isSending} onSend={handleSend} />
       </Animated.View>
@@ -279,6 +298,9 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: 20,
     paddingTop: 8,
+    gap: 14,
+  },
+  footerWrap: {
     gap: 14,
   },
   inputDock: {
