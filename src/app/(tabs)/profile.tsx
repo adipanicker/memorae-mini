@@ -1,7 +1,6 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert,
   Linking,
   Pressable,
   ScrollView,
@@ -12,6 +11,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AuraBackground } from "../../../components/AuraBackground";
 import { EditProfileSheet } from "../../../components/profile/EditProfileSheet";
+import { LogoutConfirmModal } from "../../../components/profile/LogoutConfirmModal";
 import { MenuRow } from "../../../components/profile/MenuRow";
 import { ProfileHeader } from "../../../components/profile/ProfileHeader";
 import { RewardsSheet } from "../../../components/profile/RewardsSheet";
@@ -48,6 +48,9 @@ export default function ProfileScreen() {
   const [email, setEmail] = useState<string | null>(null);
   const [rewardsOpen, setRewardsOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const loggingOutRef = useRef(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -97,25 +100,23 @@ export default function ProfileScreen() {
   const totalFeaturesCount = features.length || 9;
 
   const handleLogout = () => {
-    Alert.alert(
-      "Log out?",
-      "You'll need to sign in again to access your memories.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Log out",
-          style: "destructive",
-          onPress: () => {
-            void (async () => {
-              const { error } = await supabase.auth.signOut();
-              if (error) {
-                setToastMessage(error.message || "Could not log out.");
-              }
-            })();
-          },
-        },
-      ],
-    );
+    setLogoutOpen(true);
+  };
+
+  const handleConfirmLogout = async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    setLoggingOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      setLogoutOpen(false);
+      if (error) {
+        setToastMessage(error.message || "Could not log out.");
+      }
+    } finally {
+      loggingOutRef.current = false;
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -223,6 +224,15 @@ export default function ProfileScreen() {
           />
         </>
       ) : null}
+
+      <LogoutConfirmModal
+        visible={logoutOpen}
+        loading={loggingOut}
+        onCancel={() => {
+          if (!loggingOutRef.current) setLogoutOpen(false);
+        }}
+        onConfirm={() => void handleConfirmLogout()}
+      />
 
       <Toast
         message={toastMessage}

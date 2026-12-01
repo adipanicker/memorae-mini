@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useCallback, useMemo, useRef, type ComponentRef } from "react";
+import { useCallback, useEffect, useRef, type ComponentRef } from "react";
 import {
   FlatList,
   Keyboard,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -62,6 +63,45 @@ export default function AskScreen() {
   const listRef = useRef<ComponentRef<typeof FlatList<AskMessage>>>(null);
   const userScrolledUpRef = useRef(false);
   const lastScrollAtRef = useRef(0);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contentHeightRef = useRef(0);
+  const viewportHeightRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scrollToBottom = useCallback((animated = true) => {
+    if (userScrolledUpRef.current) return;
+    if (contentHeightRef.current <= viewportHeightRef.current) return;
+
+    const now = Date.now();
+    const elapsed = now - lastScrollAtRef.current;
+
+    if (elapsed >= SCROLL_THROTTLE_MS) {
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+      lastScrollAtRef.current = now;
+      listRef.current?.scrollToEnd({ animated });
+      return;
+    }
+
+    if (!scrollTimerRef.current) {
+      scrollTimerRef.current = setTimeout(() => {
+        scrollTimerRef.current = null;
+        if (userScrolledUpRef.current) return;
+        if (contentHeightRef.current <= viewportHeightRef.current) return;
+        lastScrollAtRef.current = Date.now();
+        listRef.current?.scrollToEnd({ animated });
+      }, SCROLL_THROTTLE_MS - elapsed);
+    }
+  }, []);
 
   const bottomSpacerStyle = useAnimatedStyle(() => {
     const height =
@@ -93,27 +133,39 @@ export default function AskScreen() {
 
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const distanceFromNewest = event.nativeEvent.contentOffset.y;
-      if (distanceFromNewest > 48) {
+      const { contentOffset, contentSize, layoutMeasurement } =
+        event.nativeEvent;
+      contentHeightRef.current = contentSize.height;
+      viewportHeightRef.current = layoutMeasurement.height;
+      const distanceFromBottom =
+        contentSize.height - (contentOffset.y + layoutMeasurement.height);
+      if (distanceFromBottom > 48) {
         userScrolledUpRef.current = true;
-      } else if (distanceFromNewest <= 20) {
+      } else if (distanceFromBottom <= 24) {
         userScrolledUpRef.current = false;
       }
     },
     [],
   );
 
-  const handleContentSizeChange = useCallback(() => {
-    if (userScrolledUpRef.current) return;
-    const now = Date.now();
-    if (now - lastScrollAtRef.current < SCROLL_THROTTLE_MS) return;
-    lastScrollAtRef.current = now;
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, []);
+  const handleListLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const nextHeight = event.nativeEvent.layout.height;
+      const prevHeight = viewportHeightRef.current;
+      viewportHeightRef.current = nextHeight;
+      if (nextHeight < prevHeight) {
+        scrollToBottom(true);
+      }
+    },
+    [scrollToBottom],
+  );
 
-  const invertedMessages = useMemo(
-    () => [...messages].reverse(),
-    [messages],
+  const handleContentSizeChange = useCallback(
+    (_width: number, height: number) => {
+      contentHeightRef.current = height;
+      scrollToBottom(true);
+    },
+    [scrollToBottom],
   );
 
   const isEmpty = messages.length === 0 && !isSending;
@@ -176,8 +228,8 @@ export default function AskScreen() {
         ) : (
           <FlatList
             ref={listRef}
-            inverted
-            data={invertedMessages}
+            inverted={false}
+            data={messages}
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => (
               <ChatBubble
@@ -190,11 +242,12 @@ export default function AskScreen() {
             showsVerticalScrollIndicator={false}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
+            onLayout={handleListLayout}
             onScroll={handleScroll}
             scrollEventThrottle={100}
             onScrollBeginDrag={Keyboard.dismiss}
             onContentSizeChange={handleContentSizeChange}
-            ListHeaderComponent={
+            ListFooterComponent={
               isSending ? (
                 <View style={styles.typingWrap}>
                   <TypingIndicator />

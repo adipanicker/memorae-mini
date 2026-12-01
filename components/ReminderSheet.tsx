@@ -172,7 +172,6 @@ function ReminderSheetContent({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stableHeight, setStableHeight] = useState(446);
 
   const viewOpacity = useSharedValue(1);
   const viewTranslateX = useSharedValue(0);
@@ -260,7 +259,7 @@ function ReminderSheetContent({
         });
       } catch (rpcErr) {
         if (scheduledId) {
-          await cancelReminder(scheduledId).catch(() => {});
+          await cancelReminder(scheduledId).catch(() => { });
         }
         throw rpcErr;
       }
@@ -341,168 +340,156 @@ function ReminderSheetContent({
           </Pressable>
         </View>
 
-        <Animated.View
-          style={[
-            styles.viewBody,
-            { minHeight: stableHeight },
-            viewAnimatedStyle,
-          ]}
-            onLayout={(e) => {
-              const h = Math.ceil(e.nativeEvent.layout.height);
-              if (h > stableHeight) {
-                setStableHeight(h);
-              }
-            }}
-          >
-            {view === "date" ? (
-              <DatePickerView
-                value={eventAt}
-                onChange={handleEventAtChange}
-                onDone={() => switchView("main")}
-              />
-            ) : view === "time" ? (
-              <TimePickerView
-                value={eventAt}
-                onChange={handleEventAtChange}
-                onDone={() => switchView("main")}
-              />
-            ) : (
-              <View style={styles.mainContent}>
-                {/* Event date & time fields */}
-                <View style={styles.fieldsRow}>
-                  <Pressable
-                    onPress={() => switchView("date")}
-                    disabled={saving}
-                    style={({ pressed }) => [
-                      styles.fieldCard,
-                      pressed && styles.fieldPressed,
-                    ]}
-                  >
-                    <Ionicons
-                      name="calendar-outline"
-                      size={16}
-                      color={colors.primaryGlow}
-                    />
-                    <View style={styles.fieldTextWrap}>
-                      <Text style={styles.fieldLabel}>Event date</Text>
-                      <Text style={styles.fieldValue}>
-                        {formatDateLabel(eventAt)}
-                      </Text>
-                    </View>
-                  </Pressable>
+        <Animated.View style={[styles.viewBody, viewAnimatedStyle]}>
+          {view === "date" ? (
+            <DatePickerView
+              value={eventAt}
+              onChange={handleEventAtChange}
+              onDone={() => switchView("main")}
+            />
+          ) : view === "time" ? (
+            <TimePickerView
+              value={eventAt}
+              onChange={handleEventAtChange}
+              onDone={() => switchView("main")}
+            />
+          ) : (
+            <View style={styles.mainContent}>
+              {/* Event date & time fields */}
+              <View style={styles.fieldsRow}>
+                <Pressable
+                  onPress={() => switchView("date")}
+                  disabled={saving}
+                  style={({ pressed }) => [
+                    styles.fieldCard,
+                    pressed && styles.fieldPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="calendar-outline"
+                    size={16}
+                    color={colors.primaryGlow}
+                  />
+                  <View style={styles.fieldTextWrap}>
+                    <Text style={styles.fieldLabel}>Event date</Text>
+                    <Text style={styles.fieldValue}>
+                      {formatDateLabel(eventAt)}
+                    </Text>
+                  </View>
+                </Pressable>
 
-                  <Pressable
-                    onPress={() => switchView("time")}
-                    disabled={saving}
-                    style={({ pressed }) => [
-                      styles.fieldCard,
-                      pressed && styles.fieldPressed,
-                    ]}
-                  >
-                    <Ionicons
-                      name="time-outline"
-                      size={16}
-                      color={colors.primaryGlow}
-                    />
-                    <View style={styles.fieldTextWrap}>
-                      <Text style={styles.fieldLabel}>Event time</Text>
-                      <Text style={styles.fieldValue}>
-                        {formatTimeLabel(eventAt)}
-                      </Text>
-                    </View>
-                  </Pressable>
-                </View>
+                <Pressable
+                  onPress={() => switchView("time")}
+                  disabled={saving}
+                  style={({ pressed }) => [
+                    styles.fieldCard,
+                    pressed && styles.fieldPressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={16}
+                    color={colors.primaryGlow}
+                  />
+                  <View style={styles.fieldTextWrap}>
+                    <Text style={styles.fieldLabel}>Event time</Text>
+                    <Text style={styles.fieldValue}>
+                      {formatTimeLabel(eventAt)}
+                    </Text>
+                  </View>
+                </Pressable>
+              </View>
 
-                {/* 2x2 offset chips grid */}
-                <View style={styles.chipsGrid}>
-                  {OFFSET_OPTIONS.map((option) => {
-                    const valid = isOffsetValid(eventAt, option.offsetMs, now);
-                    const active = valid && selectedOffsetId === option.id;
-                    return (
-                      <Pressable
-                        key={option.id}
-                        disabled={!valid || saving}
-                        accessibilityRole="button"
-                        accessibilityState={{
-                          disabled: !valid || saving,
-                          selected: active,
-                        }}
-                        onPress={() => {
-                          if (!valid) return;
-                          void Haptics.impactAsync(
-                            Haptics.ImpactFeedbackStyle.Light,
-                          );
-                          setSelectedOffsetId(option.id);
-                          setError(null);
-                        }}
+              {/* 2x2 offset chips grid */}
+              <View style={styles.chipsGrid}>
+                {OFFSET_OPTIONS.map((option) => {
+                  const valid = isOffsetValid(eventAt, option.offsetMs, now);
+                  const active = valid && selectedOffsetId === option.id;
+                  return (
+                    <Pressable
+                      key={option.id}
+                      disabled={!valid || saving}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        disabled: !valid || saving,
+                        selected: active,
+                      }}
+                      onPress={() => {
+                        if (!valid) return;
+                        void Haptics.impactAsync(
+                          Haptics.ImpactFeedbackStyle.Light,
+                        );
+                        setSelectedOffsetId(option.id);
+                        setError(null);
+                      }}
+                      style={[
+                        styles.chip,
+                        active && styles.chipActive,
+                        !valid && styles.chipDisabled,
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.chip,
-                          active && styles.chipActive,
-                          !valid && styles.chipDisabled,
+                          styles.chipText,
+                          active && styles.chipTextActive,
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.chipText,
-                            active && styles.chipTextActive,
-                          ]}
-                        >
-                          {option.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                {/* Preview or calm hint */}
-                <Text style={styles.previewText}>
-                  {!anyChipValid
-                    ? "That time has already passed. Pick a later date or time."
-                    : `Reminder fires: ${formatPreview(remindAt)}`}
-                </Text>
-
-                {error ? (
-                  <Text style={styles.errorText} accessibilityRole="alert">
-                    {error}
-                  </Text>
-                ) : null}
-
-                {/* Actions */}
-                <View style={styles.actionsWrap}>
-                  <Pressable
-                    onPress={handleSetReminder}
-                    disabled={!isFutureValid || saving}
-                    style={({ pressed }) => [
-                      styles.primaryPressable,
-                      (!isFutureValid || saving) && styles.primaryDisabled,
-                      pressed && isFutureValid && !saving && styles.primaryPressed,
-                    ]}
-                  >
-                    <LinearGradient
-                      colors={[colors.primary, colors.pink]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={styles.primaryGradient}
-                    >
-                      {saving ? (
-                        <ActivityIndicator color={colors.text} />
-                      ) : (
-                        <Text style={styles.primaryText}>Set reminder</Text>
-                      )}
-                    </LinearGradient>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={onClose}
-                    disabled={saving}
-                    hitSlop={10}
-                    style={styles.skipPressable}
-                  >
-                    <Text style={styles.skipText}>Skip</Text>
-                  </Pressable>
-                </View>
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
-            )}
+
+              {/* Preview or calm hint */}
+              <Text style={styles.previewText}>
+                {!anyChipValid
+                  ? "That time has already passed. Pick a later date or time."
+                  : `Reminder fires · ${formatPreview(remindAt)}`}
+              </Text>
+
+              {error ? (
+                <Text style={styles.errorText} accessibilityRole="alert">
+                  {error}
+                </Text>
+              ) : null}
+
+              {/* Actions */}
+              <View style={styles.actionsWrap}>
+                <Pressable
+                  onPress={handleSetReminder}
+                  disabled={!isFutureValid || saving}
+                  style={({ pressed }) => [
+                    styles.primaryPressable,
+                    (!isFutureValid || saving) && styles.primaryDisabled,
+                    pressed && isFutureValid && !saving && styles.primaryPressed,
+                  ]}
+                >
+                  <LinearGradient
+                    colors={[colors.primary, colors.pink]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.primaryGradient}
+                  >
+                    {saving ? (
+                      <ActivityIndicator color={colors.text} />
+                    ) : (
+                      <Text style={styles.primaryText}>Set reminder</Text>
+                    )}
+                  </LinearGradient>
+                </Pressable>
+
+                <Pressable
+                  onPress={onClose}
+                  disabled={saving}
+                  hitSlop={10}
+                  style={styles.skipPressable}
+                >
+                  <Text style={styles.skipText}>Skip</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
         </Animated.View>
       </View>
     </View>
@@ -528,7 +515,6 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.12)",
     paddingHorizontal: 20,
     paddingTop: 10,
-    gap: 12,
   },
   handle: {
     alignSelf: "center",
@@ -536,12 +522,14 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: radii.pill,
     backgroundColor: "rgba(255, 255, 255, 0.18)",
+    marginBottom: 14,
   },
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    minHeight: 30,
+    minHeight: 32,
+    marginBottom: 18,
   },
   headerLeft: {
     flexDirection: "row",
@@ -558,33 +546,29 @@ const styles = StyleSheet.create({
   },
   title: {
     fontFamily: fonts.semiBold,
-    fontSize: 18,
+    fontSize: 17,
+    letterSpacing: -0.2,
     color: colors.text,
   },
-  viewBody: {
-    justifyContent: "space-between",
-  },
-  mainContent: {
-    flex: 1,
-    justifyContent: "space-between",
-    gap: 14,
-  },
+  viewBody: {},
+  mainContent: {},
   fieldsRow: {
     flexDirection: "row",
     gap: 10,
+    marginBottom: 20,
   },
   fieldCard: {
     flex: 1,
-    minHeight: 62,
+    minHeight: 76,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     backgroundColor: "rgba(27, 24, 48, 0.72)",
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: radii.card,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
   fieldPressed: {
     opacity: 0.85,
@@ -606,12 +590,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10,
+    marginBottom: 14,
   },
   chip: {
     width: "48%",
     flexGrow: 1,
+    height: 48,
     paddingHorizontal: 12,
-    paddingVertical: 11,
     borderRadius: radii.pill,
     backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
@@ -636,17 +621,19 @@ const styles = StyleSheet.create({
   },
   previewText: {
     fontFamily: fonts.regular,
-    fontSize: 13,
+    fontSize: 12,
     color: colors.textDim,
     paddingHorizontal: 2,
   },
   errorText: {
     fontFamily: fonts.medium,
-    fontSize: 13,
+    fontSize: 12,
     color: colors.pink,
     paddingHorizontal: 2,
+    marginTop: 8,
   },
   actionsWrap: {
+    marginTop: 22,
     gap: 8,
   },
   primaryPressable: {
@@ -661,24 +648,24 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.99 }],
   },
   primaryGradient: {
-    height: 52,
+    height: 54,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center",
   },
   primaryText: {
     fontFamily: fonts.semiBold,
-    fontSize: 16,
+    fontSize: 15,
     color: colors.text,
   },
   skipPressable: {
-    height: 38,
+    height: 32,
     alignItems: "center",
     justifyContent: "center",
   },
   skipText: {
     fontFamily: fonts.medium,
-    fontSize: 14,
+    fontSize: 13,
     color: colors.textDim,
   },
 });
