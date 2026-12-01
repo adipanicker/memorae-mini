@@ -1,8 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker, {
-  DateTimePickerAndroid,
-  type DateTimePickerEvent,
-} from "@react-native-community/datetimepicker";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
@@ -10,13 +6,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, radii } from "../constants/theme";
 import { setReminder } from "../lib/api/reminders";
@@ -25,6 +26,8 @@ import {
   ensurePermission,
   scheduleReminder,
 } from "../lib/notifications";
+import { DatePickerView } from "./pickers/DatePickerView";
+import { TimePickerView } from "./pickers/TimePickerView";
 
 export interface ReminderTarget {
   memoryId: number;
@@ -36,6 +39,8 @@ interface ReminderSheetProps {
   onClose: () => void;
   onReminderSaved: (permissionGranted: boolean) => void;
 }
+
+type SheetView = "main" | "date" | "time";
 
 type OffsetOption = {
   id: string;
@@ -49,6 +54,8 @@ const OFFSET_OPTIONS: OffsetOption[] = [
   { id: "1d", label: "1 day before", offsetMs: 24 * 60 * 60 * 1000 },
   { id: "1w", label: "1 week before", offsetMs: 7 * 24 * 60 * 60 * 1000 },
 ];
+
+const DESCENDING_OFFSET_IDS = ["1w", "1d", "1h", "at_event"] as const;
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = [
@@ -67,10 +74,40 @@ const MONTHS = [
 ];
 
 function getDefaultEventDate(): Date {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  d.setHours(9, 0, 0, 0);
-  return d;
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0);
+}
+
+function isOffsetValid(eventAt: Date, offsetMs: number, nowMs: number): boolean {
+  return eventAt.getTime() - offsetMs >= nowMs + 30_000;
+}
+
+function resolveValidOffsetId(
+  eventAt: Date,
+  preferredId: string,
+  nowMs: number,
+): string {
+  const preferredOpt = OFFSET_OPTIONS.find((o) => o.id === preferredId);
+  if (preferredOpt && isOffsetValid(eventAt, preferredOpt.offsetMs, nowMs)) {
+    return preferredId;
+  }
+
+  const startIdx = DESCENDING_OFFSET_IDS.indexOf(
+    preferredId as (typeof DESCENDING_OFFSET_IDS)[number],
+  );
+  const searchList =
+    startIdx >= 0
+      ? DESCENDING_OFFSET_IDS.slice(startIdx + 1)
+      : DESCENDING_OFFSET_IDS;
+
+  for (const id of searchList) {
+    const opt = OFFSET_OPTIONS.find((o) => o.id === id);
+    if (opt && isOffsetValid(eventAt, opt.offsetMs, nowMs)) {
+      return id;
+    }
+  }
+
+  return preferredId;
 }
 
 function formatDateLabel(date: Date): string {
@@ -87,22 +124,6 @@ function formatTimeLabel(date: Date): string {
 
 function formatPreview(date: Date): string {
   return `${formatDateLabel(date)}, ${formatTimeLabel(date)}`;
-}
-
-function mergeDatePart(base: Date, nextDate: Date): Date {
-  const merged = new Date(base);
-  merged.setFullYear(
-    nextDate.getFullYear(),
-    nextDate.getMonth(),
-    nextDate.getDate(),
-  );
-  return merged;
-}
-
-function mergeTimePart(base: Date, nextTime: Date): Date {
-  const merged = new Date(base);
-  merged.setHours(nextTime.getHours(), nextTime.getMinutes(), 0, 0);
-  return merged;
 }
 
 export function ReminderSheet({
@@ -140,21 +161,61 @@ function ReminderSheetContent({
   onReminderSaved: (permissionGranted: boolean) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { height: screenHeight } = useWindowDimensions();
   const savingRef = useRef(false);
 
+  const [view, setView] = useState<SheetView>("main");
   const [eventAt, setEventAt] = useState<Date>(() => getDefaultEventDate());
-  const [selectedOffsetId, setSelectedOffsetId] = useState<string>("1d");
-  const [iosPickerMode, setIosPickerMode] = useState<"date" | "time" | null>(
-    null,
+  const [now, setNow] = useState(() => Date.now());
+  const [selectedOffsetId, setSelectedOffsetId] = useState<string>(() =>
+    resolveValidOffsetId(getDefaultEventDate(), "1d", Date.now()),
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const [stableHeight, setStableHeight] = useState(446);
+
+  const viewOpacity = useSharedValue(1);
+  const viewTranslateX = useSharedValue(0);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(id);
   }, []);
+
+  const switchView = (nextView: SheetView) => {
+    const goingForward = nextView !== "main";
+    viewOpacity.value = 0;
+    viewTranslateX.value = goingForward ? 14 : -14;
+    setView(nextView);
+    viewOpacity.value = withTiming(1, {
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+    });
+    viewTranslateX.value = withTiming(0, {
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+    });
+  };
+
+  const viewAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: viewOpacity.value,
+    transform: [{ translateX: viewTranslateX.value }],
+  }));
+
+  const handleEventAtChange = (nextDate: Date) => {
+    const currentNow = Date.now();
+    setNow(currentNow);
+    setEventAt(nextDate);
+    setSelectedOffsetId((prevId) =>
+      resolveValidOffsetId(nextDate, prevId, currentNow),
+    );
+    setError(null);
+  };
+
+  const anyChipValid = useMemo(
+    () => OFFSET_OPTIONS.some((o) => isOffsetValid(eventAt, o.offsetMs, now)),
+    [eventAt, now],
+  );
 
   const selectedOption = useMemo(
     () =>
@@ -167,43 +228,8 @@ function ReminderSheetContent({
     [eventAt, selectedOption.offsetMs],
   );
 
-  const isFutureValid = remindAt.getTime() - now >= 30_000;
-
-  const openDatePicker = () => {
-    if (saving) return;
-    if (Platform.OS === "android") {
-      DateTimePickerAndroid.open({
-        value: eventAt,
-        mode: "date",
-        onChange: (event: DateTimePickerEvent, selected?: Date) => {
-          if (event.type === "set" && selected) {
-            setEventAt((prev) => mergeDatePart(prev, selected));
-            setError(null);
-          }
-        },
-      });
-    } else {
-      setIosPickerMode((prev) => (prev === "date" ? null : "date"));
-    }
-  };
-
-  const openTimePicker = () => {
-    if (saving) return;
-    if (Platform.OS === "android") {
-      DateTimePickerAndroid.open({
-        value: eventAt,
-        mode: "time",
-        onChange: (event: DateTimePickerEvent, selected?: Date) => {
-          if (event.type === "set" && selected) {
-            setEventAt((prev) => mergeTimePart(prev, selected));
-            setError(null);
-          }
-        },
-      });
-    } else {
-      setIosPickerMode((prev) => (prev === "time" ? null : "time"));
-    }
-  };
+  const isFutureValid =
+    anyChipValid && isOffsetValid(eventAt, selectedOption.offsetMs, now);
 
   const handleSetReminder = async () => {
     if (!isFutureValid || saving || savingRef.current) return;
@@ -254,6 +280,15 @@ function ReminderSheetContent({
     }
   };
 
+  const headerTitle =
+    view === "date"
+      ? "Select date"
+      : view === "time"
+        ? "Select time"
+        : "When should I remind you?";
+
+  const maxSheetHeight = screenHeight - insets.top - 24;
+
   return (
     <View style={styles.modalRoot}>
       <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill}>
@@ -268,147 +303,207 @@ function ReminderSheetContent({
       <View
         style={[
           styles.sheet,
-          { paddingBottom: Math.max(insets.bottom, 16) + 8 },
+          {
+            maxHeight: maxSheetHeight,
+            paddingBottom: Math.max(insets.bottom, 16) + 8,
+          },
         ]}
       >
         <View style={styles.handle} />
 
-        <Text style={styles.title}>When should I remind you?</Text>
-
-        {/* Event date & time fields */}
-        <View style={styles.fieldsRow}>
-          <Pressable
-            onPress={openDatePicker}
-            disabled={saving}
-            style={({ pressed }) => [
-              styles.fieldCard,
-              iosPickerMode === "date" && styles.fieldCardActive,
-              pressed && styles.fieldPressed,
-            ]}
-          >
-            <Ionicons
-              name="calendar-outline"
-              size={16}
-              color={colors.primaryGlow}
-            />
-            <View style={styles.fieldTextWrap}>
-              <Text style={styles.fieldLabel}>Event date</Text>
-              <Text style={styles.fieldValue}>{formatDateLabel(eventAt)}</Text>
-            </View>
-          </Pressable>
+        {/* Header */}
+        <View style={styles.headerRow}>
+          <View style={styles.headerLeft}>
+            {view !== "main" ? (
+              <Pressable
+                onPress={() => switchView("main")}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Back"
+                style={styles.iconButton}
+              >
+                <Ionicons name="chevron-back" size={18} color={colors.text} />
+              </Pressable>
+            ) : null}
+            <Text style={styles.title}>{headerTitle}</Text>
+          </View>
 
           <Pressable
-            onPress={openTimePicker}
-            disabled={saving}
-            style={({ pressed }) => [
-              styles.fieldCard,
-              iosPickerMode === "time" && styles.fieldCardActive,
-              pressed && styles.fieldPressed,
-            ]}
+            onPress={() => {
+              if (!saving) onClose();
+            }}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Close reminder"
+            style={styles.iconButton}
           >
-            <Ionicons name="time-outline" size={16} color={colors.primaryGlow} />
-            <View style={styles.fieldTextWrap}>
-              <Text style={styles.fieldLabel}>Event time</Text>
-              <Text style={styles.fieldValue}>{formatTimeLabel(eventAt)}</Text>
-            </View>
+            <Ionicons name="close" size={18} color={colors.textDim} />
           </Pressable>
         </View>
 
-        {Platform.OS === "ios" && iosPickerMode ? (
-          <View style={styles.iosPickerWrap}>
-            <DateTimePicker
-              value={eventAt}
-              mode={iosPickerMode}
-              display={iosPickerMode === "date" ? "inline" : "spinner"}
-              themeVariant="dark"
-              onChange={(_event, selected) => {
-                if (!selected) return;
-                setEventAt((prev) =>
-                  iosPickerMode === "date"
-                    ? mergeDatePart(prev, selected)
-                    : mergeTimePart(prev, selected),
-                );
-                setError(null);
-              }}
-            />
-          </View>
-        ) : null}
-
-        {/* Offset chips */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipsRow}
-        >
-          {OFFSET_OPTIONS.map((option) => {
-            const active = selectedOffsetId === option.id;
-            return (
-              <Pressable
-                key={option.id}
-                onPress={() => {
-                  setSelectedOffsetId(option.id);
-                  setError(null);
-                }}
-                disabled={saving}
-                style={[styles.chip, active && styles.chipActive]}
-              >
-                <Text
-                  style={[styles.chipText, active && styles.chipTextActive]}
-                >
-                  {option.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Live preview */}
-        <Text style={styles.previewText}>
-          Reminder fires: {formatPreview(remindAt)}
-        </Text>
-
-        {!isFutureValid ? (
-          <Text style={styles.errorText} accessibilityRole="alert">
-            Reminder time must be at least 30 seconds in the future.
-          </Text>
-        ) : error ? (
-          <Text style={styles.errorText} accessibilityRole="alert">
-            {error}
-          </Text>
-        ) : null}
-
-        {/* Actions */}
-        <Pressable
-          onPress={handleSetReminder}
-          disabled={!isFutureValid || saving}
-          style={({ pressed }) => [
-            styles.primaryPressable,
-            (!isFutureValid || saving) && styles.primaryDisabled,
-            pressed && isFutureValid && !saving && styles.primaryPressed,
+        <Animated.View
+          style={[
+            styles.viewBody,
+            { minHeight: stableHeight },
+            viewAnimatedStyle,
           ]}
-        >
-          <LinearGradient
-            colors={[colors.primary, colors.pink]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.primaryGradient}
+            onLayout={(e) => {
+              const h = Math.ceil(e.nativeEvent.layout.height);
+              if (h > stableHeight) {
+                setStableHeight(h);
+              }
+            }}
           >
-            {saving ? (
-              <ActivityIndicator color={colors.text} />
+            {view === "date" ? (
+              <DatePickerView
+                value={eventAt}
+                onChange={handleEventAtChange}
+                onDone={() => switchView("main")}
+              />
+            ) : view === "time" ? (
+              <TimePickerView
+                value={eventAt}
+                onChange={handleEventAtChange}
+                onDone={() => switchView("main")}
+              />
             ) : (
-              <Text style={styles.primaryText}>Set reminder</Text>
-            )}
-          </LinearGradient>
-        </Pressable>
+              <View style={styles.mainContent}>
+                {/* Event date & time fields */}
+                <View style={styles.fieldsRow}>
+                  <Pressable
+                    onPress={() => switchView("date")}
+                    disabled={saving}
+                    style={({ pressed }) => [
+                      styles.fieldCard,
+                      pressed && styles.fieldPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name="calendar-outline"
+                      size={16}
+                      color={colors.primaryGlow}
+                    />
+                    <View style={styles.fieldTextWrap}>
+                      <Text style={styles.fieldLabel}>Event date</Text>
+                      <Text style={styles.fieldValue}>
+                        {formatDateLabel(eventAt)}
+                      </Text>
+                    </View>
+                  </Pressable>
 
-        <Pressable
-          onPress={onClose}
-          disabled={saving}
-          hitSlop={10}
-          style={styles.skipPressable}
-        >
-          <Text style={styles.skipText}>Skip</Text>
-        </Pressable>
+                  <Pressable
+                    onPress={() => switchView("time")}
+                    disabled={saving}
+                    style={({ pressed }) => [
+                      styles.fieldCard,
+                      pressed && styles.fieldPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name="time-outline"
+                      size={16}
+                      color={colors.primaryGlow}
+                    />
+                    <View style={styles.fieldTextWrap}>
+                      <Text style={styles.fieldLabel}>Event time</Text>
+                      <Text style={styles.fieldValue}>
+                        {formatTimeLabel(eventAt)}
+                      </Text>
+                    </View>
+                  </Pressable>
+                </View>
+
+                {/* 2x2 offset chips grid */}
+                <View style={styles.chipsGrid}>
+                  {OFFSET_OPTIONS.map((option) => {
+                    const valid = isOffsetValid(eventAt, option.offsetMs, now);
+                    const active = valid && selectedOffsetId === option.id;
+                    return (
+                      <Pressable
+                        key={option.id}
+                        disabled={!valid || saving}
+                        accessibilityRole="button"
+                        accessibilityState={{
+                          disabled: !valid || saving,
+                          selected: active,
+                        }}
+                        onPress={() => {
+                          if (!valid) return;
+                          void Haptics.impactAsync(
+                            Haptics.ImpactFeedbackStyle.Light,
+                          );
+                          setSelectedOffsetId(option.id);
+                          setError(null);
+                        }}
+                        style={[
+                          styles.chip,
+                          active && styles.chipActive,
+                          !valid && styles.chipDisabled,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            active && styles.chipTextActive,
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {/* Preview or calm hint */}
+                <Text style={styles.previewText}>
+                  {!anyChipValid
+                    ? "That time has already passed. Pick a later date or time."
+                    : `Reminder fires: ${formatPreview(remindAt)}`}
+                </Text>
+
+                {error ? (
+                  <Text style={styles.errorText} accessibilityRole="alert">
+                    {error}
+                  </Text>
+                ) : null}
+
+                {/* Actions */}
+                <View style={styles.actionsWrap}>
+                  <Pressable
+                    onPress={handleSetReminder}
+                    disabled={!isFutureValid || saving}
+                    style={({ pressed }) => [
+                      styles.primaryPressable,
+                      (!isFutureValid || saving) && styles.primaryDisabled,
+                      pressed && isFutureValid && !saving && styles.primaryPressed,
+                    ]}
+                  >
+                    <LinearGradient
+                      colors={[colors.primary, colors.pink]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.primaryGradient}
+                    >
+                      {saving ? (
+                        <ActivityIndicator color={colors.text} />
+                      ) : (
+                        <Text style={styles.primaryText}>Set reminder</Text>
+                      )}
+                    </LinearGradient>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={onClose}
+                    disabled={saving}
+                    hitSlop={10}
+                    style={styles.skipPressable}
+                  >
+                    <Text style={styles.skipText}>Skip</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+        </Animated.View>
       </View>
     </View>
   );
@@ -433,7 +528,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.12)",
     paddingHorizontal: 20,
     paddingTop: 10,
-    gap: 14,
+    gap: 12,
   },
   handle: {
     alignSelf: "center",
@@ -441,12 +536,38 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: radii.pill,
     backgroundColor: "rgba(255, 255, 255, 0.18)",
-    marginBottom: 4,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 30,
+  },
+  headerLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  iconButton: {
+    width: 30,
+    height: 30,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   title: {
     fontFamily: fonts.semiBold,
     fontSize: 18,
     color: colors.text,
+  },
+  viewBody: {
+    justifyContent: "space-between",
+  },
+  mainContent: {
+    flex: 1,
+    justifyContent: "space-between",
+    gap: 14,
   },
   fieldsRow: {
     flexDirection: "row",
@@ -454,6 +575,7 @@ const styles = StyleSheet.create({
   },
   fieldCard: {
     flex: 1,
+    minHeight: 62,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -463,9 +585,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.card,
     paddingHorizontal: 14,
     paddingVertical: 12,
-  },
-  fieldCardActive: {
-    borderColor: colors.primaryGlow,
   },
   fieldPressed: {
     opacity: 0.85,
@@ -483,29 +602,29 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.text,
   },
-  iosPickerWrap: {
-    backgroundColor: "rgba(27, 24, 48, 0.72)",
-    borderRadius: radii.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: "hidden",
-  },
-  chipsRow: {
-    gap: 8,
-    paddingVertical: 2,
-    paddingRight: 20,
+  chipsGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
   },
   chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    width: "48%",
+    flexGrow: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
     borderRadius: radii.pill,
     backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
     borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
   },
   chipActive: {
     backgroundColor: "rgba(139, 92, 246, 0.24)",
     borderColor: colors.primaryGlow,
+  },
+  chipDisabled: {
+    opacity: 0.32,
   },
   chipText: {
     fontFamily: fonts.medium,
@@ -527,10 +646,12 @@ const styles = StyleSheet.create({
     color: colors.pink,
     paddingHorizontal: 2,
   },
+  actionsWrap: {
+    gap: 8,
+  },
   primaryPressable: {
     borderRadius: radii.pill,
     overflow: "hidden",
-    marginTop: 2,
   },
   primaryDisabled: {
     opacity: 0.45,
@@ -540,7 +661,7 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.99 }],
   },
   primaryGradient: {
-    height: 50,
+    height: 52,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center",
@@ -551,8 +672,9 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   skipPressable: {
+    height: 38,
     alignItems: "center",
-    paddingVertical: 6,
+    justifyContent: "center",
   },
   skipText: {
     fontFamily: fonts.medium,

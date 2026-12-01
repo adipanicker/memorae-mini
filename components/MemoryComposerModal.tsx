@@ -274,7 +274,7 @@ function ComposerContent({
               style={styles.input}
               value={text}
               onChangeText={setText}
-              placeholder="e.g. Darshana's birthday is on 2nd June"
+              placeholder="What's on your mind?"
               placeholderTextColor={colors.textDim}
               multiline
               autoFocus
