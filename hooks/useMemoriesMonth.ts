@@ -2,6 +2,7 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchMemoriesForMonth,
+  fetchMemoriesInRange,
   type MemoryListItem,
 } from "../lib/api/memoriesList";
 
@@ -10,11 +11,19 @@ export interface MemoriesFilter {
   onlyRemember: boolean;
 }
 
+export interface SelectedDay {
+  year: number;
+  month: number;
+  day: number;
+}
+
 export function useMemoriesMonth() {
   const [period, setPeriod] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
+
+  const [selectedDay, setSelectedDay] = useState<SelectedDay | null>(null);
 
   const [filter, setFilter] = useState<MemoriesFilter>({
     typeCode: null,
@@ -41,12 +50,35 @@ export function useMemoriesMonth() {
       setError(null);
 
       try {
-        const rows = await fetchMemoriesForMonth({
-          year: period.year,
-          month: period.month,
-          typeCode: filter.typeCode,
-          onlyRemember: filter.onlyRemember,
-        });
+        const rows = selectedDay
+          ? await fetchMemoriesInRange({
+              from: new Date(
+                selectedDay.year,
+                selectedDay.month,
+                selectedDay.day,
+                0,
+                0,
+                0,
+                0,
+              ),
+              to: new Date(
+                selectedDay.year,
+                selectedDay.month,
+                selectedDay.day + 1,
+                0,
+                0,
+                0,
+                0,
+              ),
+              typeCode: filter.typeCode,
+              onlyRemember: filter.onlyRemember,
+            })
+          : await fetchMemoriesForMonth({
+              year: period.year,
+              month: period.month,
+              typeCode: filter.typeCode,
+              onlyRemember: filter.onlyRemember,
+            });
 
         if (reqId !== requestIdRef.current) return;
         setData(rows);
@@ -65,7 +97,13 @@ export function useMemoriesMonth() {
         }
       }
     },
-    [period.year, period.month, filter.typeCode, filter.onlyRemember],
+    [
+      period.year,
+      period.month,
+      selectedDay,
+      filter.typeCode,
+      filter.onlyRemember,
+    ],
   );
 
   useEffect(() => {
@@ -86,7 +124,17 @@ export function useMemoriesMonth() {
   );
 
   const setMonthYear = useCallback((year: number, month: number) => {
+    setSelectedDay(null);
     setPeriod({ year, month });
+  }, []);
+
+  const selectDay = useCallback((day: SelectedDay) => {
+    setSelectedDay(day);
+    setPeriod({ year: day.year, month: day.month });
+  }, []);
+
+  const clearSelectedDay = useCallback(() => {
+    setSelectedDay(null);
   }, []);
 
   const selectType = useCallback((typeCode: string | null) => {
@@ -107,6 +155,7 @@ export function useMemoriesMonth() {
   return {
     year: period.year,
     month: period.month,
+    selectedDay,
     filter,
     data,
     loading,
@@ -114,6 +163,8 @@ export function useMemoriesMonth() {
     error,
     refresh,
     setMonthYear,
+    selectDay,
+    clearSelectedDay,
     selectType,
     selectRemember,
     clearFilter,

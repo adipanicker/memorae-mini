@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -12,12 +13,14 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { AuraBackground } from "../../../components/AuraBackground";
+import { CalendarSheet } from "../../../components/memories/CalendarSheet";
 import { DayCard, type DayGroup } from "../../../components/memories/DayCard";
 import { LevelCard } from "../../../components/memories/LevelCard";
 import { MonthSwitcher } from "../../../components/memories/MonthSwitcher";
 import { TypeFilterChips } from "../../../components/memories/TypeFilterChips";
 import { useTabBar } from "../../../components/TabBarContext";
 import { colors, fonts, radii } from "../../../constants/theme";
+import { withAlpha } from "../../../constants/typeColors";
 import { useMemoriesMonth } from "../../../hooks/useMemoriesMonth";
 import { fetchMemoryTypes, type MemoryType } from "../../../lib/api/memories";
 import type { MemoryListItem } from "../../../lib/api/memoriesList";
@@ -50,6 +53,21 @@ const MONTHS_UPPER = [
   "OCT",
   "NOV",
   "DEC",
+];
+
+const MONTHS_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
 ];
 
 const WEEKDAYS_FULL = [
@@ -152,6 +170,7 @@ export default function MemoriesScreen() {
   const {
     year,
     month,
+    selectedDay,
     filter,
     data,
     loading,
@@ -159,12 +178,15 @@ export default function MemoriesScreen() {
     error,
     refresh,
     setMonthYear,
+    selectDay,
+    clearSelectedDay,
     selectType,
     selectRemember,
     clearFilter,
   } = useMemoriesMonth();
 
   const [memoryTypes, setMemoryTypes] = useState<MemoryType[]>([]);
+  const [calendarOpen, setCalendarOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -201,6 +223,21 @@ export default function MemoriesScreen() {
   const totalCountLabel =
     data.length === 1 ? "1 memory" : `${data.length} memories`;
 
+  const now = new Date();
+  const isSelectedDayToday =
+    selectedDay !== null &&
+    selectedDay.year === now.getFullYear() &&
+    selectedDay.month === now.getMonth() &&
+    selectedDay.day === now.getDate();
+
+  const selectedDayShortLabel = selectedDay
+    ? `${selectedDay.day} ${MONTHS_SHORT[selectedDay.month]}`
+    : "";
+
+  const selectedDayPillLabel = selectedDay
+    ? `${selectedDay.day} ${MONTHS_UPPER[selectedDay.month]}`
+    : "";
+
   const renderDayCard = useCallback(
     ({ item }: { item: DayGroup }) => (
       <DayCard group={item} typeLabels={typeLabels} />
@@ -215,15 +252,52 @@ export default function MemoriesScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Memories</Text>
-        {!loading || data.length > 0 ? (
-          <Text style={styles.headerCount}>{totalCountLabel}</Text>
-        ) : null}
+        <View style={styles.headerRight}>
+          {!loading || data.length > 0 ? (
+            <Text style={styles.headerCount}>{totalCountLabel}</Text>
+          ) : null}
+          <Pressable
+            onPress={() => setCalendarOpen(true)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Open calendar"
+            style={({ pressed }) => [
+              styles.calendarButton,
+              selectedDay !== null && styles.calendarButtonActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons
+              name={selectedDay !== null ? "calendar" : "calendar-outline"}
+              size={18}
+              color={selectedDay !== null ? colors.primaryGlow : colors.text}
+            />
+          </Pressable>
+        </View>
       </View>
 
       {/* Controls */}
       <View style={styles.controls}>
         <LevelCard />
         <MonthSwitcher year={year} month={month} onChange={setMonthYear} />
+        {selectedDay ? (
+          <View style={styles.selectedDayRow}>
+            <Pressable
+              onPress={clearSelectedDay}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`Clear ${selectedDayPillLabel} filter`}
+              style={({ pressed }) => [
+                styles.selectedDayPill,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.selectedDayPillText}>
+                {selectedDayPillLabel} ✕
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
         <TypeFilterChips
           memoryTypes={memoryTypes}
           selectedTypeCode={filter.typeCode}
@@ -259,7 +333,57 @@ export default function MemoriesScreen() {
             { paddingBottom: expandedInset + 16 },
           ]}
         >
-          {hasFilter ? (
+          {selectedDay ? (
+            hasFilter ? (
+              <>
+                <Text style={styles.emptyTitle}>
+                  No {activeFilterLabel} memories on {selectedDayShortLabel}
+                </Text>
+                <View style={styles.emptyActionsRow}>
+                  <Pressable onPress={clearFilter} hitSlop={10}>
+                    <Text style={styles.clearFilterText}>Clear filter</Text>
+                  </Pressable>
+                  <Pressable onPress={clearSelectedDay} hitSlop={10}>
+                    <Text style={styles.backMonthText}>
+                      Back to {monthName}
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : (
+              <>
+                <SmallEmptyOrb />
+                <Text style={styles.emptyTitle}>
+                  Nothing logged on {selectedDayShortLabel}
+                </Text>
+                <View style={styles.emptyActionsCol}>
+                  {isSelectedDayToday ? (
+                    <Pressable
+                      onPress={() => router.navigate("/(tabs)")}
+                      style={({ pressed }) => [
+                        styles.logButtonPressable,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <LinearGradient
+                        colors={[colors.primary, colors.pink]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 0 }}
+                        style={styles.logButtonGradient}
+                      >
+                        <Text style={styles.logButtonText}>Log one</Text>
+                      </LinearGradient>
+                    </Pressable>
+                  ) : null}
+                  <Pressable onPress={clearSelectedDay} hitSlop={10}>
+                    <Text style={styles.clearFilterText}>
+                      Back to {monthName}
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            )
+          ) : hasFilter ? (
             <>
               <Text style={styles.emptyTitle}>
                 No {activeFilterLabel} memories in {monthName}
@@ -313,6 +437,15 @@ export default function MemoriesScreen() {
           }
         />
       )}
+
+      <CalendarSheet
+        visible={calendarOpen}
+        initialYear={year}
+        initialMonth={month}
+        selectedDay={selectedDay}
+        onClose={() => setCalendarOpen(false)}
+        onSelectDay={selectDay}
+      />
     </View>
   );
 }
@@ -324,7 +457,7 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: "row",
-    alignItems: "baseline",
+    alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 24,
     paddingBottom: 12,
@@ -335,9 +468,60 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     color: colors.text,
   },
+  headerRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
   headerCount: {
     fontFamily: fonts.medium,
     fontSize: 13,
+    color: colors.textDim,
+  },
+  calendarButton: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarButtonActive: {
+    backgroundColor: withAlpha(colors.primary, 0.28),
+    borderColor: colors.primaryGlow,
+  },
+  selectedDayRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  selectedDayPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    backgroundColor: withAlpha(colors.primary, 0.22),
+    borderWidth: 1,
+    borderColor: colors.primaryGlow,
+  },
+  selectedDayPillText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
+    color: colors.primaryGlow,
+  },
+  emptyActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 18,
+  },
+  emptyActionsCol: {
+    alignItems: "center",
+    gap: 12,
+  },
+  backMonthText: {
+    fontFamily: fonts.medium,
+    fontSize: 14,
     color: colors.textDim,
   },
   controls: {

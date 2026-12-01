@@ -16,6 +16,13 @@ export interface MemoryListItem {
   reminders: MemoryReminderRef[];
 }
 
+export interface FetchMemoriesInRangeParams {
+  from: Date;
+  to: Date;
+  typeCode?: string | null;
+  onlyRemember?: boolean;
+}
+
 export interface FetchMemoriesForMonthParams {
   year: number;
   month: number; // 0-indexed (0 = Jan, 11 = Dec)
@@ -23,22 +30,24 @@ export interface FetchMemoriesForMonthParams {
   onlyRemember?: boolean;
 }
 
-export async function fetchMemoriesForMonth({
-  year,
-  month,
+export interface DaySummary {
+  types: string[];
+  count: number;
+}
+
+export async function fetchMemoriesInRange({
+  from,
+  to,
   typeCode,
   onlyRemember,
-}: FetchMemoriesForMonthParams): Promise<MemoryListItem[]> {
-  const monthStart = new Date(year, month, 1, 0, 0, 0, 0);
-  const nextMonthStart = new Date(year, month + 1, 1, 0, 0, 0, 0);
-
+}: FetchMemoriesInRangeParams): Promise<MemoryListItem[]> {
   let query = supabase
     .from("memories")
     .select(
       "id, content, kind, type_code, source, event_at, created_at, reminders(remind_at)",
     )
-    .gte("created_at", monthStart.toISOString())
-    .lt("created_at", nextMonthStart.toISOString())
+    .gte("created_at", from.toISOString())
+    .lt("created_at", to.toISOString())
     .order("created_at", { ascending: false })
     .limit(500);
 
@@ -73,4 +82,59 @@ export async function fetchMemoriesForMonth({
       reminders,
     };
   });
+}
+
+export async function fetchMemoriesForMonth({
+  year,
+  month,
+  typeCode,
+  onlyRemember,
+}: FetchMemoriesForMonthParams): Promise<MemoryListItem[]> {
+  const from = new Date(year, month, 1, 0, 0, 0, 0);
+  const to = new Date(year, month + 1, 1, 0, 0, 0, 0);
+  return fetchMemoriesInRange({ from, to, typeCode, onlyRemember });
+}
+
+export async function fetchMonthDaySummary({
+  year,
+  month,
+}: {
+  year: number;
+  month: number;
+}): Promise<Record<number, DaySummary>> {
+  const from = new Date(year, month, 1, 0, 0, 0, 0);
+  const to = new Date(year, month + 1, 1, 0, 0, 0, 0);
+
+  const { data, error } = await supabase
+    .from("memories")
+    .select("created_at, type_code")
+    .gte("created_at", from.toISOString())
+    .lt("created_at", to.toISOString())
+    .order("created_at", { ascending: false })
+    .limit(1000);
+
+  if (error) {
+    throw error;
+  }
+
+  const summary: Record<number, DaySummary> = {};
+
+  for (const row of data ?? []) {
+    const d = new Date(row.created_at as string);
+    if (Number.isNaN(d.getTime())) continue;
+    if (d.getFullYear() !== year || d.getMonth() !== month) continue;
+
+    const day = d.getDate();
+    const typeCode = row.type_code as string;
+
+    if (!summary[day]) {
+      summary[day] = { types: [], count: 0 };
+    }
+    summary[day].count += 1;
+    if (!summary[day].types.includes(typeCode)) {
+      summary[day].types.push(typeCode);
+    }
+  }
+
+  return summary;
 }
