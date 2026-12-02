@@ -20,7 +20,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, radii } from "../constants/theme";
-import { setReminder } from "../lib/api/reminders";
+import { setReminder, type RepeatType } from "../lib/api/reminders";
 import {
   cancelReminder,
   ensurePermission,
@@ -32,6 +32,8 @@ import { TimePickerView } from "./pickers/TimePickerView";
 export interface ReminderTarget {
   memoryId: number;
   content: string;
+  initialRemindAt?: string | null;
+  initialRepeatType?: RepeatType;
 }
 
 interface ReminderSheetProps {
@@ -57,7 +59,24 @@ const OFFSET_OPTIONS: OffsetOption[] = [
 
 const DESCENDING_OFFSET_IDS = ["1w", "1d", "1h", "at_event"] as const;
 
+const REPEAT_OPTIONS: { id: RepeatType; label: string }[] = [
+  { id: "none", label: "Never" },
+  { id: "daily", label: "Daily" },
+  { id: "weekly", label: "Weekly" },
+  { id: "monthly", label: "Monthly" },
+  { id: "yearly", label: "Yearly" },
+];
+
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS_FULL = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
 const MONTHS = [
   "Jan",
   "Feb",
@@ -72,6 +91,52 @@ const MONTHS = [
   "Nov",
   "Dec",
 ];
+const MONTHS_FULL = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+function formatOrdinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+function formatRepeatSummary(date: Date, repeatType: RepeatType): string {
+  const time = formatTimeLabel(date);
+  switch (repeatType) {
+    case "daily":
+      return `Every day at ${time}`;
+    case "weekly":
+      return `Every ${WEEKDAYS_FULL[date.getDay()]} at ${time}`;
+    case "monthly":
+      return `Every month on the ${formatOrdinal(date.getDate())} at ${time}`;
+    case "yearly":
+      return `Every ${MONTHS_FULL[date.getMonth()]} ${formatOrdinal(date.getDate())} at ${time}`;
+    case "none":
+    default:
+      return "One-time reminder";
+  }
+}
 
 function getDefaultEventDate(): Date {
   const now = new Date();
@@ -164,11 +229,26 @@ function ReminderSheetContent({
   const { height: screenHeight } = useWindowDimensions();
   const savingRef = useRef(false);
 
+  const initialDate = useMemo(() => {
+    if (target.initialRemindAt) {
+      const parsed = new Date(target.initialRemindAt);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return getDefaultEventDate();
+  }, [target.initialRemindAt]);
+
   const [view, setView] = useState<SheetView>("main");
-  const [eventAt, setEventAt] = useState<Date>(() => getDefaultEventDate());
+  const [eventAt, setEventAt] = useState<Date>(initialDate);
+  const [repeatType, setRepeatType] = useState<RepeatType>(
+    target.initialRepeatType ?? "none",
+  );
   const [now, setNow] = useState(() => Date.now());
   const [selectedOffsetId, setSelectedOffsetId] = useState<string>(() =>
-    resolveValidOffsetId(getDefaultEventDate(), "1d", Date.now()),
+    resolveValidOffsetId(
+      initialDate,
+      target.initialRemindAt ? "at_event" : "1d",
+      Date.now(),
+    ),
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,12 +303,16 @@ function ReminderSheetContent({
   );
 
   const remindAt = useMemo(
-    () => new Date(eventAt.getTime() - selectedOption.offsetMs),
-    [eventAt, selectedOption.offsetMs],
+    () =>
+      repeatType === "none"
+        ? new Date(eventAt.getTime() - selectedOption.offsetMs)
+        : eventAt,
+    [eventAt, repeatType, selectedOption.offsetMs],
   );
 
   const isFutureValid =
-    anyChipValid && isOffsetValid(eventAt, selectedOption.offsetMs, now);
+    repeatType !== "none" ||
+    (anyChipValid && isOffsetValid(eventAt, selectedOption.offsetMs, now));
 
   const handleSetReminder = async () => {
     if (!isFutureValid || saving || savingRef.current) return;
@@ -247,6 +331,7 @@ function ReminderSheetContent({
           title: "Memorae reminder",
           body: target.content.slice(0, 120),
           date: remindAt,
+          repeatType,
         });
       }
 
@@ -256,6 +341,7 @@ function ReminderSheetContent({
           eventAt,
           remindAt,
           notificationId: scheduledId,
+          repeatType,
         });
       } catch (rpcErr) {
         if (scheduledId) {
@@ -400,53 +486,117 @@ function ReminderSheetContent({
                 </Pressable>
               </View>
 
-              {/* 2x2 offset chips grid */}
-              <View style={styles.chipsGrid}>
-                {OFFSET_OPTIONS.map((option) => {
-                  const valid = isOffsetValid(eventAt, option.offsetMs, now);
-                  const active = valid && selectedOffsetId === option.id;
-                  return (
-                    <Pressable
-                      key={option.id}
-                      disabled={!valid || saving}
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        disabled: !valid || saving,
-                        selected: active,
-                      }}
-                      onPress={() => {
-                        if (!valid) return;
-                        void Haptics.impactAsync(
-                          Haptics.ImpactFeedbackStyle.Light,
-                        );
-                        setSelectedOffsetId(option.id);
-                        setError(null);
-                      }}
-                      style={[
-                        styles.chip,
-                        active && styles.chipActive,
-                        !valid && styles.chipDisabled,
-                      ]}
-                    >
-                      <Text
+              {/* Repeat selector */}
+              <View style={styles.repeatSection}>
+                <View style={styles.repeatHeaderRow}>
+                  <Text style={styles.repeatLabel}>Repeat</Text>
+                  <Text style={styles.repeatSummary}>
+                    {formatRepeatSummary(eventAt, repeatType)}
+                  </Text>
+                </View>
+
+                <View style={styles.repeatChipsRow}>
+                  {REPEAT_OPTIONS.map((option) => {
+                    const active = repeatType === option.id;
+                    return (
+                      <Pressable
+                        key={option.id}
+                        disabled={saving}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active, disabled: saving }}
+                        onPress={() => {
+                          void Haptics.impactAsync(
+                            Haptics.ImpactFeedbackStyle.Light,
+                          );
+                          setRepeatType(option.id);
+                          setError(null);
+                        }}
                         style={[
-                          styles.chipText,
-                          active && styles.chipTextActive,
+                          styles.repeatChip,
+                          active && styles.repeatChipActive,
                         ]}
                       >
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                        <Text
+                          style={[
+                            styles.repeatChipText,
+                            active && styles.repeatChipTextActive,
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {repeatType === "monthly" ? (
+                  <Text style={styles.repeatHint}>
+                    Months without that date target the last day of the month
+                    (native OS monthly triggers skip shorter months).
+                  </Text>
+                ) : null}
               </View>
 
-              {/* Preview or calm hint */}
-              <Text style={styles.previewText}>
-                {!anyChipValid
-                  ? "That time has already passed. Pick a later date or time."
-                  : `Reminder fires · ${formatPreview(remindAt)}`}
-              </Text>
+              {repeatType === "none" ? (
+                <>
+                  {/* 2x2 offset chips grid */}
+                  <View style={styles.chipsGrid}>
+                    {OFFSET_OPTIONS.map((option) => {
+                      const valid = isOffsetValid(
+                        eventAt,
+                        option.offsetMs,
+                        now,
+                      );
+                      const active = valid && selectedOffsetId === option.id;
+                      return (
+                        <Pressable
+                          key={option.id}
+                          disabled={!valid || saving}
+                          accessibilityRole="button"
+                          accessibilityState={{
+                            disabled: !valid || saving,
+                            selected: active,
+                          }}
+                          onPress={() => {
+                            if (!valid) return;
+                            void Haptics.impactAsync(
+                              Haptics.ImpactFeedbackStyle.Light,
+                            );
+                            setSelectedOffsetId(option.id);
+                            setError(null);
+                          }}
+                          style={[
+                            styles.chip,
+                            active && styles.chipActive,
+                            !valid && styles.chipDisabled,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              active && styles.chipTextActive,
+                            ]}
+                          >
+                            {option.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {/* Preview or calm hint */}
+                  <Text style={styles.previewText}>
+                    {!anyChipValid
+                      ? "That time has already passed. Pick a later date or time."
+                      : `Reminder fires · ${formatPreview(remindAt)}`}
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.previewText}>
+                  Offsets apply to one-time reminders only. Recurring
+                  reminders fire at {formatTimeLabel(eventAt)}.
+                </Text>
+              )}
 
               {error ? (
                 <Text style={styles.errorText} accessibilityRole="alert">
@@ -555,7 +705,62 @@ const styles = StyleSheet.create({
   fieldsRow: {
     flexDirection: "row",
     gap: 10,
-    marginBottom: 20,
+    marginBottom: 14,
+  },
+  repeatSection: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  repeatHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  repeatLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    color: colors.textDim,
+  },
+  repeatSummary: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    color: colors.primaryGlow,
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  repeatChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  repeatChip: {
+    paddingHorizontal: 11,
+    height: 32,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  repeatChipActive: {
+    backgroundColor: "rgba(139, 92, 246, 0.24)",
+    borderColor: colors.primaryGlow,
+  },
+  repeatChipText: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    color: colors.textDim,
+  },
+  repeatChipTextActive: {
+    color: colors.text,
+  },
+  repeatHint: {
+    fontFamily: fonts.regular,
+    fontSize: 11,
+    lineHeight: 15,
+    color: colors.textDim,
   },
   fieldCard: {
     flex: 1,

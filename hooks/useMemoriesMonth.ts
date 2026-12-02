@@ -4,6 +4,7 @@ import {
   fetchMemoriesForMonth,
   fetchMemoriesInRange,
   type MemoryListItem,
+  type MemoryReminderRef,
 } from "../lib/api/memoriesList";
 
 export interface MemoriesFilter {
@@ -123,6 +124,25 @@ export function useMemoriesMonth() {
     [load],
   );
 
+  const silentRefresh = useCallback(() => load("silent"), [load]);
+
+  const patchReminder = useCallback(
+    (memoryId: number, reminderId: number, patch: Partial<MemoryReminderRef>) => {
+      setData((prev) =>
+        prev.map((item) => {
+          if (item.id !== memoryId) return item;
+          return {
+            ...item,
+            reminders: item.reminders.map((r) =>
+              r.id === reminderId ? { ...r, ...patch } : r,
+            ),
+          };
+        }),
+      );
+    },
+    [],
+  );
+
   const setMonthYear = useCallback((year: number, month: number) => {
     setSelectedDay(null);
     setPeriod({ year, month });
@@ -162,6 +182,8 @@ export function useMemoriesMonth() {
     refreshing,
     error,
     refresh,
+    silentRefresh,
+    patchReminder,
     setMonthYear,
     selectDay,
     clearSelectedDay,

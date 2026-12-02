@@ -1,7 +1,10 @@
 import { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { colors, fonts, radii } from "../../constants/theme";
-import type { MemoryListItem } from "../../lib/api/memoriesList";
+import type {
+  MemoryListItem,
+  MemoryReminderRef,
+} from "../../lib/api/memoriesList";
 import { MemoryItem } from "./MemoryItem";
 
 export interface DayGroup {
@@ -14,11 +17,19 @@ export interface DayGroup {
 interface DayCardProps {
   group: DayGroup;
   typeLabels: Record<string, string>;
+  togglingReminderIds?: Record<number, boolean>;
+  onToggleReminder?: (
+    item: MemoryListItem,
+    reminder: MemoryReminderRef,
+    nextActive: boolean,
+  ) => void;
 }
 
 export const DayCard = memo(function DayCard({
   group,
   typeLabels,
+  togglingReminderIds,
+  onToggleReminder,
 }: DayCardProps) {
   const count = group.items.length;
   const countLabel = count === 1 ? "1 memory" : `${count} memories`;
@@ -34,13 +45,21 @@ export const DayCard = memo(function DayCard({
       </View>
 
       <View style={styles.itemsList}>
-        {group.items.map((item) => (
-          <MemoryItem
-            key={item.id}
-            item={item}
-            typeLabel={typeLabels[item.type_code] ?? item.type_code}
-          />
-        ))}
+        {group.items.map((item) => {
+          const reminderId = item.reminders[0]?.id;
+          return (
+            <MemoryItem
+              key={item.id}
+              item={item}
+              typeLabel={typeLabels[item.type_code] ?? item.type_code}
+              isTogglingReminder={
+                reminderId !== undefined &&
+                Boolean(togglingReminderIds?.[reminderId])
+              }
+              onToggleReminder={onToggleReminder}
+            />
+          );
+        })}
       </View>
     </View>
   );

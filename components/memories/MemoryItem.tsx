@@ -1,9 +1,20 @@
 import { Ionicons } from "@expo/vector-icons";
 import { memo, useState } from "react";
-import { LayoutAnimation, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  LayoutAnimation,
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from "react-native";
 import { colors, fonts, radii } from "../../constants/theme";
 import { getTypeColor, withAlpha } from "../../constants/typeColors";
-import type { MemoryListItem } from "../../lib/api/memoriesList";
+import type {
+  MemoryListItem,
+  MemoryReminderRef,
+} from "../../lib/api/memoriesList";
+import type { RepeatType } from "../../lib/api/reminders";
 
 const MONTHS_SHORT = [
   "Jan",
@@ -19,6 +30,23 @@ const MONTHS_SHORT = [
   "Nov",
   "Dec",
 ];
+
+const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function formatOrdinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
 
 function formatLocalTime(iso: string): string {
   const d = new Date(iso);
@@ -36,20 +64,44 @@ function formatLocalEventDate(iso: string): string {
   return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-function formatLocalReminderDateTime(iso: string): string {
+function formatReminderScheduleLabel(
+  iso: string,
+  repeatType: RepeatType,
+): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}, ${formatLocalTime(iso)}`;
+  const time = formatLocalTime(iso);
+  switch (repeatType) {
+    case "daily":
+      return `Daily · ${time}`;
+    case "weekly":
+      return `Weekly · ${WEEKDAYS_SHORT[d.getDay()]}, ${time}`;
+    case "monthly":
+      return `Monthly · ${formatOrdinal(d.getDate())}, ${time}`;
+    case "yearly":
+      return `Yearly · ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}, ${time}`;
+    case "none":
+    default:
+      return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}, ${time}`;
+  }
 }
 
 interface MemoryItemProps {
   item: MemoryListItem;
   typeLabel: string;
+  isTogglingReminder?: boolean;
+  onToggleReminder?: (
+    item: MemoryListItem,
+    reminder: MemoryReminderRef,
+    nextActive: boolean,
+  ) => void;
 }
 
 export const MemoryItem = memo(function MemoryItem({
   item,
   typeLabel,
+  isTogglingReminder = false,
+  onToggleReminder,
 }: MemoryItemProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -59,8 +111,10 @@ export const MemoryItem = memo(function MemoryItem({
   const pillBg = withAlpha(accent, 0.16);
 
   const eventLabel = item.event_at ? formatLocalEventDate(item.event_at) : null;
-  const remindAt = item.reminders[0]?.remind_at;
-  const reminderLabel = remindAt ? formatLocalReminderDateTime(remindAt) : null;
+  const reminder = item.reminders[0] ?? null;
+  const reminderLabel = reminder
+    ? formatReminderScheduleLabel(reminder.remind_at, reminder.repeat_type)
+    : null;
 
   const handleToggle = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -100,30 +154,66 @@ export const MemoryItem = memo(function MemoryItem({
           {item.content}
         </Text>
 
-        {item.kind === "remember" && (eventLabel || reminderLabel) ? (
+        {item.kind === "remember" && eventLabel ? (
           <View style={styles.rememberChipsRow}>
-            {eventLabel ? (
-              <View style={styles.bellChip}>
-                <Ionicons
-                  name="calendar-outline"
-                  size={12}
-                  color={colors.textDim}
-                />
-                <Text style={styles.bellChipText}>Event {eventLabel}</Text>
-              </View>
-            ) : null}
-            {reminderLabel ? (
-              <View style={styles.bellChip}>
-                <Ionicons
-                  name="notifications-outline"
-                  size={12}
-                  color={colors.primaryGlow}
-                />
-                <Text style={styles.bellChipText}>
-                  Reminder {reminderLabel}
-                </Text>
-              </View>
-            ) : null}
+            <View style={styles.bellChip}>
+              <Ionicons
+                name="calendar-outline"
+                size={12}
+                color={colors.textDim}
+              />
+              <Text style={styles.bellChipText}>Event {eventLabel}</Text>
+            </View>
+          </View>
+        ) : null}
+
+        {reminder && reminderLabel ? (
+          <View
+            style={[
+              styles.reminderRow,
+              !reminder.is_active && styles.reminderRowPaused,
+            ]}
+          >
+            <View style={styles.reminderLeft}>
+              <Ionicons
+                name={
+                  reminder.is_active
+                    ? "notifications-outline"
+                    : "notifications-off-outline"
+                }
+                size={14}
+                color={reminder.is_active ? colors.primaryGlow : colors.textDim}
+              />
+              <Text
+                style={[
+                  styles.reminderText,
+                  !reminder.is_active && styles.reminderTextPaused,
+                ]}
+                numberOfLines={1}
+              >
+                {reminderLabel}
+              </Text>
+              {!reminder.is_active ? (
+                <Text style={styles.pausedBadge}>Paused</Text>
+              ) : null}
+            </View>
+
+            <Switch
+              value={reminder.is_active}
+              disabled={isTogglingReminder}
+              onValueChange={(nextValue) =>
+                onToggleReminder?.(item, reminder, nextValue)
+              }
+              trackColor={{
+                false: "rgba(255, 255, 255, 0.16)",
+                true: "rgba(139, 92, 246, 0.55)",
+              }}
+              thumbColor={
+                reminder.is_active ? colors.primaryGlow : colors.textDim
+              }
+              ios_backgroundColor="rgba(255, 255, 255, 0.16)"
+              style={styles.reminderSwitch}
+            />
           </View>
         ) : null}
       </View>
@@ -196,5 +286,49 @@ const styles = StyleSheet.create({
     fontFamily: fonts.medium,
     fontSize: 11,
     color: colors.textDim,
+  },
+  reminderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: "rgba(7, 6, 13, 0.42)",
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  reminderRowPaused: {
+    opacity: 0.68,
+  },
+  reminderLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  reminderText: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    color: colors.text,
+    flexShrink: 1,
+  },
+  reminderTextPaused: {
+    color: colors.textDim,
+  },
+  pausedBadge: {
+    fontFamily: fonts.medium,
+    fontSize: 10,
+    color: colors.textDim,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    overflow: "hidden",
+  },
+  reminderSwitch: {
+    transform: [{ scaleX: 0.82 }, { scaleY: 0.82 }],
   },
 });

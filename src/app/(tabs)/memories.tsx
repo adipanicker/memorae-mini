@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
+  Linking,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -18,12 +20,26 @@ import { DayCard, type DayGroup } from "../../../components/memories/DayCard";
 import { LevelCard } from "../../../components/memories/LevelCard";
 import { MonthSwitcher } from "../../../components/memories/MonthSwitcher";
 import { TypeFilterChips } from "../../../components/memories/TypeFilterChips";
+import {
+  ReminderSheet,
+  type ReminderTarget,
+} from "../../../components/ReminderSheet";
 import { useTabBar } from "../../../components/TabBarContext";
+import { Toast } from "../../../components/Toast";
 import { colors, fonts, radii } from "../../../constants/theme";
 import { withAlpha } from "../../../constants/typeColors";
 import { useMemoriesMonth } from "../../../hooks/useMemoriesMonth";
 import { fetchMemoryTypes, type MemoryType } from "../../../lib/api/memories";
-import type { MemoryListItem } from "../../../lib/api/memoriesList";
+import type {
+  MemoryListItem,
+  MemoryReminderRef,
+} from "../../../lib/api/memoriesList";
+import { updateReminderStatus } from "../../../lib/api/reminders";
+import {
+  cancelReminder,
+  ensurePermission,
+  scheduleReminder,
+} from "../../../lib/notifications";
 
 const MONTHS_FULL = [
   "January",
@@ -177,6 +193,8 @@ export default function MemoriesScreen() {
     refreshing,
     error,
     refresh,
+    silentRefresh,
+    patchReminder,
     setMonthYear,
     selectDay,
     clearSelectedDay,
@@ -187,6 +205,19 @@ export default function MemoriesScreen() {
 
   const [memoryTypes, setMemoryTypes] = useState<MemoryType[]>([]);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [reminderTarget, setReminderTarget] = useState<ReminderTarget | null>(
+    null,
+  );
+  const [togglingReminderIds, setTogglingReminderIds] = useState<
+    Record<number, boolean>
+  >({});
+  const togglingIdsRef = useRef<Set<number>>(new Set());
+  const [toastState, setToastState] = useState<{
+    message: string;
+    accentColor?: string;
+    actionLabel?: string;
+    onActionPress?: () => void;
+  } | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -238,11 +269,133 @@ export default function MemoriesScreen() {
     ? `${selectedDay.day} ${MONTHS_UPPER[selectedDay.month]}`
     : "";
 
+  const handleToggleReminder = useCallback(
+    async (
+      item: MemoryListItem,
+      reminder: MemoryReminderRef,
+      nextActive: boolean,
+    ) => {
+      if (togglingIdsRef.current.has(reminder.id)) return;
+      togglingIdsRef.current.add(reminder.id);
+      setTogglingReminderIds((prev) => ({ ...prev, [reminder.id]: true }));
+
+      try {
+        if (!nextActive) {
+          patchReminder(item.id, reminder.id, { is_active: false });
+          try {
+            if (reminder.notification_id) {
+              await cancelReminder(reminder.notification_id).catch(() => {});
+            }
+            await updateReminderStatus({
+              reminderId: reminder.id,
+              isActive: false,
+            });
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          } catch (err) {
+            patchReminder(item.id, reminder.id, { is_active: true });
+            setToastState({
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "Could not pause reminder.",
+              accentColor: colors.pink,
+            });
+          }
+          return;
+        }
+
+        const anchorDate = new Date(reminder.remind_at);
+        if (
+          Number.isNaN(anchorDate.getTime()) ||
+          (reminder.repeat_type === "none" &&
+            anchorDate.getTime() <= Date.now() + 5_000)
+        ) {
+          setToastState({
+            message: "Pick a future time to resume this one-time reminder.",
+            accentColor: colors.primaryGlow,
+          });
+          setReminderTarget({
+            memoryId: item.id,
+            content: item.content,
+            initialRemindAt: reminder.remind_at,
+            initialRepeatType: reminder.repeat_type,
+          });
+          return;
+        }
+
+        const granted = await ensurePermission();
+        if (!granted) {
+          setToastState({
+            message: "Notifications are off - enable them in settings",
+            accentColor: colors.pink,
+            actionLabel: "Settings",
+            onActionPress: () => {
+              void Linking.openSettings();
+            },
+          });
+          return;
+        }
+
+        const newNotificationId = await scheduleReminder({
+          title: "Memorae reminder",
+          body: item.content.slice(0, 120),
+          date: anchorDate,
+          repeatType: reminder.repeat_type,
+        });
+
+        try {
+          await updateReminderStatus({
+            reminderId: reminder.id,
+            isActive: true,
+            notificationId: newNotificationId,
+          });
+          patchReminder(item.id, reminder.id, {
+            is_active: true,
+            notification_id: newNotificationId,
+          });
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        } catch (dbErr) {
+          await cancelReminder(newNotificationId).catch(() => {});
+          setToastState({
+            message:
+              dbErr instanceof Error
+                ? dbErr.message
+                : "Could not resume reminder.",
+            accentColor: colors.pink,
+          });
+        }
+      } catch (err) {
+        setToastState({
+          message:
+            err instanceof Error
+              ? err.message
+              : "Could not update reminder.",
+          accentColor: colors.pink,
+        });
+      } finally {
+        togglingIdsRef.current.delete(reminder.id);
+        setTogglingReminderIds((prev) => {
+          const next = { ...prev };
+          delete next[reminder.id];
+          return next;
+        });
+      }
+    },
+    [patchReminder],
+  );
+
   const renderDayCard = useCallback(
     ({ item }: { item: DayGroup }) => (
-      <DayCard group={item} typeLabels={typeLabels} />
+      <DayCard
+        group={item}
+        typeLabels={typeLabels}
+        togglingReminderIds={togglingReminderIds}
+        onToggleReminder={(mem, rem, next) =>
+          void handleToggleReminder(mem, rem, next)
+        }
+      />
     ),
-    [typeLabels],
+    [typeLabels, togglingReminderIds, handleToggleReminder],
   );
 
   return (
@@ -445,6 +598,32 @@ export default function MemoriesScreen() {
         selectedDay={selectedDay}
         onClose={() => setCalendarOpen(false)}
         onSelectDay={selectDay}
+      />
+
+      <ReminderSheet
+        target={reminderTarget}
+        onClose={() => setReminderTarget(null)}
+        onReminderSaved={(permissionGranted) => {
+          void silentRefresh();
+          if (!permissionGranted) {
+            setToastState({
+              message: "Notifications are off - enable them in settings",
+              accentColor: colors.pink,
+              actionLabel: "Settings",
+              onActionPress: () => {
+                void Linking.openSettings();
+              },
+            });
+          }
+        }}
+      />
+
+      <Toast
+        message={toastState?.message ?? null}
+        accentColor={toastState?.accentColor}
+        actionLabel={toastState?.actionLabel}
+        onActionPress={toastState?.onActionPress}
+        onDismiss={() => setToastState(null)}
       />
     </View>
   );

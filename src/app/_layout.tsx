@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { colors } from "../../constants/theme";
+import { reconcileActiveReminders } from "../../lib/api/reminders";
 import { setup as setupNotifications } from "../../lib/notifications";
 import { supabase } from "../../lib/supabase";
 
@@ -32,6 +33,11 @@ export default function RootLayout() {
   useEffect(() => {
     void setupNotifications();
   }, []);
+
+  useEffect(() => {
+    if (!authLoaded || !session) return;
+    void reconcileActiveReminders();
+  }, [authLoaded, session]);
 
   useEffect(() => {
     let mounted = true;

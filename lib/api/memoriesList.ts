@@ -1,8 +1,13 @@
 import { supabase } from "../supabase";
 import type { MemoryKind, MemorySource } from "./memories";
+import type { RepeatType } from "./reminders";
 
 export interface MemoryReminderRef {
+  id: number;
   remind_at: string;
+  notification_id: string | null;
+  repeat_type: RepeatType;
+  is_active: boolean;
 }
 
 export interface MemoryListItem {
@@ -44,7 +49,7 @@ export async function fetchMemoriesInRange({
   let query = supabase
     .from("memories")
     .select(
-      "id, content, kind, type_code, source, event_at, created_at, reminders(remind_at)",
+      "id, content, kind, type_code, source, event_at, created_at, reminders(id, remind_at, notification_id, repeat_type, is_active)",
     )
     .gte("created_at", from.toISOString())
     .lt("created_at", to.toISOString())
@@ -65,11 +70,21 @@ export async function fetchMemoriesInRange({
 
   return (data ?? []).map((row) => {
     const rawReminders = (row as { reminders?: unknown }).reminders;
-    const reminders: MemoryReminderRef[] = Array.isArray(rawReminders)
-      ? (rawReminders as MemoryReminderRef[])
+    const rawList = Array.isArray(rawReminders)
+      ? rawReminders
       : rawReminders && typeof rawReminders === "object"
-        ? [rawReminders as MemoryReminderRef]
+        ? [rawReminders]
         : [];
+    const reminders: MemoryReminderRef[] = rawList.map((r) => {
+      const rec = r as Record<string, unknown>;
+      return {
+        id: Number(rec.id),
+        remind_at: String(rec.remind_at ?? ""),
+        notification_id: (rec.notification_id as string | null) ?? null,
+        repeat_type: ((rec.repeat_type as RepeatType | null) ?? "none"),
+        is_active: (rec.is_active as boolean | null) ?? true,
+      };
+    });
 
     return {
       id: row.id as number,
