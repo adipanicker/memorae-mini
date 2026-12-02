@@ -26,8 +26,8 @@ export interface AvatarBaseOption {
 export const AVATAR_BASES: readonly AvatarBaseOption[] = [
   { id: "orb", label: "Orb", emoji: null },
   { id: "fox", label: "Fox", emoji: "🦊" },
-  { id: "owl", label: "Owl", emoji: "🦉" },
-  { id: "robot", label: "Robot", emoji: "🤖" },
+  { id: "owl", label: "Unicorn", emoji: "🦄" },
+  { id: "robot", label: "Panda", emoji: "🐼" },
   { id: "cat", label: "Cat", emoji: "🐱" },
   { id: "alien", label: "Alien", emoji: "👽" },
 ] as const;
