@@ -30,21 +30,17 @@ export default function LoginScreen() {
     null,
   );
   const [loading, setLoading] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const handleLogin = async () => {
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) {
       setError("Please enter your email and password.");
-      setNotice(null);
       return;
     }
 
     setLoading(true);
     setError(null);
-    setNotice(null);
 
     try {
       const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -63,36 +59,7 @@ export default function LoginScreen() {
     }
   };
 
-  const handleForgotPassword = async () => {
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      setError("Enter your email above to receive a password reset link.");
-      setNotice(null);
-      return;
-    }
-
-    setResetting(true);
-    setError(null);
-    setNotice(null);
-
-    try {
-      const { error: resetError } =
-        await supabase.auth.resetPasswordForEmail(trimmedEmail);
-      if (resetError) {
-        setError(resetError.message);
-      } else {
-        setNotice("Password reset link sent. Check your email.");
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not send reset email.",
-      );
-    } finally {
-      setResetting(false);
-    }
-  };
-
-  const busy = loading || resetting;
+  const busy = loading;
 
   return (
     <View style={styles.root}>
@@ -217,14 +184,12 @@ export default function LoginScreen() {
 
               <View style={styles.forgotRow}>
                 <Pressable
-                  onPress={() => void handleForgotPassword()}
+                  onPress={() => router.push("/(auth)/forgot-password")}
                   disabled={busy}
                   hitSlop={8}
                   style={({ pressed }) => [pressed && styles.linkPressed]}
                 >
-                  <Text style={styles.forgotText}>
-                    {resetting ? "Sending link..." : "Forgot password?"}
-                  </Text>
+                  <Text style={styles.forgotText}>Forgot password?</Text>
                 </Pressable>
               </View>
 
@@ -233,8 +198,6 @@ export default function LoginScreen() {
                   {error}
                 </Text>
               ) : null}
-
-              {notice ? <Text style={styles.noticeText}>{notice}</Text> : null}
 
               <Pressable
                 onPress={() => void handleLogin()}
